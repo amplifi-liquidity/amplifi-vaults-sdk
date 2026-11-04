@@ -664,7 +664,9 @@ const amountsBN: [BigNumber, BigNumber] & {amount0: BigNumber, amount1: BigNumbe
 
 This function returns user balances (as [UserBalanceInVault](#userbalanceinvault) or [UserBalanceInVaultBN](#userbalanceinvaultbn)) for all vaults on the specified decentralized exchange (DEX). The result is cached for 2 minutes by default. You can set your own cache TTL by adding the CACHE_TTL environment variable in millisecond. For example, CACHE_TTL = 60000 is 1 minute.
 
-For MFD-enabled vaults, `shares` is wallet plus staked shares and `stakedShares` is the staked subset already included in `shares` (do not add it again). Malformed subgraph data rejects rather than returning `[]`.
+For MFD-enabled vaults, `shares` is wallet plus staked shares and `stakedShares` is the staked subset already included in `shares` (do not add it again). Malformed subgraph data rejects rather than returning `[]`. Amounts the SDK computes (MFD `shares` and `stakedShares`) are fixed-point decimal strings, including dust; non-MFD formatted `shares` is the subgraph value as returned.
+
+The exported `sendUserBalancesQueryRequest` accepts `(url, account, query, vaultAddress?, isAmplifiHosted?)` or `(url, account, query, isAmplifiHosted?)`; a `vaultAddress` is sent lowercased as the `vaultAddress` query variable.
 
 ```typescript
 import { getAllUserBalances, SupportedDex, UserBalanceInVault, UserBalanceInVaultBN } from '@amplifi-liquidity/amplifi-vaults-sdk';
@@ -1195,8 +1197,6 @@ const allRewardInfo: RewardInfo[] = getAllRewardInfo(chainId, dex);
 This function returns user rewards (as [UserRewards](#userrewards)) for all vaults on the dex. This function is specific for Velodrome vaults.
 
 Vaults with nothing claimable return `{ vaultAddress, rewardTokens: [] }`. Decimals for reward tokens missing from the subgraph catalog are read on-chain. If a positive reward cannot be decoded, the promise rejects with `PartialUserRewardsError` instead of returning an incomplete array as complete. The error exposes `failedVaultAddresses` and verified `rewards`; callers may display those successful rows with an explicit incomplete-data state or retry the affected vaults. Successful return shapes and raw bigint amounts are unchanged.
-
-Formatted amounts use fixed-point decimal strings, including dust balances. The exported `sendUserBalancesQueryRequest` accepts both the original `(url, account, query, vaultAddress?, isAmplifiHosted?)` signature and the 1.0.28 `(url, account, query, isAmplifiHosted?)` form; the original form still supplies the lowercase `vaultAddress` query variable.
 
 ```typescript
 import { getAllUserRewards, SupportedDex } from '@amplifi-liquidity/amplifi-vaults-sdk';

@@ -168,7 +168,7 @@ export async function getAllUserRewards(
     return claimableRewards(tokens, amounts, vault.farmingContract.rewardTokens);
   });
 
-  // The catalog can lag a newly added reward token; read its decimals on-chain rather than failing the DEX.
+  // The catalog can lag a newly added reward token, so read its decimals on-chain.
   const unknownTokens = Array.from(
     new Set(
       claimable
@@ -185,11 +185,11 @@ export async function getAllUserRewards(
         try {
           onChainDecimals.set(token, decodeDecimalsResult(decimalsResults[index], token));
         } catch {
-          // Left unresolved: only vaults holding a positive amount of this token are omitted below.
+          // Left unresolved: vaults holding a positive amount of this token are reported via PartialUserRewardsError.
         }
       });
     } catch {
-      // Left unresolved: only vaults holding a positive amount of an unknown token are omitted below.
+      // Left unresolved: vaults holding a positive amount of an unknown token are reported via PartialUserRewardsError.
     }
   }
 

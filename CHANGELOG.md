@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.29
+
+### Behavior changes
+
+- `sendUserBalancesQueryRequest` accepts the 1.0.27 `(url, account, query, vaultAddress?, isAmplifiHosted?)` form again alongside the 1.0.28 `(url, account, query, isAmplifiHosted?)` form. A `vaultAddress` is sent lowercased as the `vaultAddress` query variable.
+- SDK-computed formatted amounts (MFD `shares` and `stakedShares`, user amounts, rewards) are fixed-point decimal strings with no exponent notation, exact beyond 20 decimals.
+- `getAllUserRewards`: when on-chain decimals for a positive reward cannot be resolved, it rejects with `PartialUserRewardsError` (exposing `failedVaultAddresses` and the verified `rewards`) instead of omitting the affected vault as in 1.0.28.
+
 ## 1.0.28
 
 ### Behavior changes

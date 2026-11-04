@@ -140,21 +140,13 @@ test('MFD dust balances keep fixed-point decimal strings', async () => {
   ]);
 });
 
-test.each([
-  {
-    args: [vault.toUpperCase().replace('0X', '0x'), true],
-    variables: { accountAddress: account, vaultAddress: vault },
-    hosted: true,
-  },
-  { args: [undefined, true], variables: { accountAddress: account }, hosted: true },
-  { args: [true], variables: { accountAddress: account }, hosted: true },
-])('balance query preserves old and current positional arguments: $args', async ({ args, variables, hosted }) => {
+test('balance query accepts the 1.0.27 and 1.0.28 positional arguments', async () => {
+  const url = 'https://subgraph.example/graphql';
   mockShares('1');
-  await Reflect.apply(sendUserBalancesQueryRequest, undefined, [
-    'https://subgraph.example/graphql',
-    account,
-    'query',
-    ...args,
-  ]);
-  expect(graphqlRequest).toHaveBeenCalledWith('https://subgraph.example/graphql', 'query', variables, hosted);
+  await sendUserBalancesQueryRequest(url, account, 'query', vault.toUpperCase().replace('0X', '0x'), true);
+  expect(graphqlRequest).toHaveBeenLastCalledWith(url, 'query', { accountAddress: account, vaultAddress: vault }, true);
+  await sendUserBalancesQueryRequest(url, account, 'query', undefined, true);
+  expect(graphqlRequest).toHaveBeenLastCalledWith(url, 'query', { accountAddress: account }, true);
+  await sendUserBalancesQueryRequest(url, account, 'query', true);
+  expect(graphqlRequest).toHaveBeenLastCalledWith(url, 'query', { accountAddress: account }, true);
 });
