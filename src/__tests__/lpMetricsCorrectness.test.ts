@@ -32,6 +32,10 @@ jest.mock('../functions/priceFromPool', () => ({ getCurrLpPrice: jest.fn(), getS
 jest.mock('../functions/_vaultEvents', () => ({
   _getAllVaultEvents: jest.fn(async () => []),
   getVaultStateAt: jest.fn(),
+  readMetricEvents: jest.fn(async () => ({
+    rows: { vaultRebalances: [], vaultCollectFees: [], vaultDeposits: [], vaultWithdraws: [] },
+    sourceTimestamp: null,
+  })),
   _getRebalances: jest.fn(async () => []),
   _getFeesCollectedEvents: jest.fn(async () => []),
   _getDeposits: jest.fn(async () => []),

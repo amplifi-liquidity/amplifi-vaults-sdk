@@ -53,7 +53,12 @@ function normalizeVaultData(vaultData: any): IchiVault {
   return vaultData;
 }
 
-async function getVaultInfoFromContract(vaultAddress: string, jsonProvider: JsonRpcProvider): Promise<IchiVault> {
+async function getVaultInfoFromContract(
+  vaultAddress: string,
+  jsonProvider: JsonRpcProvider,
+  signal?: AbortSignal,
+): Promise<IchiVault> {
+  if (signal) signal.throwIfAborted();
   const vault: IchiVault = {
     id: vaultAddress,
     tokenA: '',
@@ -64,10 +69,15 @@ async function getVaultInfoFromContract(vaultAddress: string, jsonProvider: Json
   try {
     const vaultContract = getIchiVaultContract(vaultAddress, jsonProvider);
     vault.tokenA = await vaultContract.token0();
+    if (signal) signal.throwIfAborted();
     vault.tokenB = await vaultContract.token1();
+    if (signal) signal.throwIfAborted();
     vault.allowTokenA = await vaultContract.allowToken0();
+    if (signal) signal.throwIfAborted();
     vault.allowTokenB = await vaultContract.allowToken1();
+    if (signal) signal.throwIfAborted();
   } catch (error) {
+    if (signal) signal.throwIfAborted();
     throw new Error(`Could not get vault info for ${vaultAddress}`);
   }
 
@@ -79,6 +89,7 @@ async function sendVaultQueryRequest(
   vaultAddress: string,
   query: string,
   isAmplifiHosted?: boolean,
+  signal?: AbortSignal,
 ): Promise<IchiVault> {
   return graphqlRequest<VaultQueryData, { vaultAddress: string }>(
     url,
@@ -87,6 +98,8 @@ async function sendVaultQueryRequest(
       vaultAddress: vaultAddress.toLowerCase(),
     },
     isAmplifiHosted,
+    undefined,
+    signal,
   ).then(({ ichiVault }) => ichiVault);
 }
 async function sendVaultsByTokensRequest(
@@ -126,7 +139,9 @@ export async function getIchiVaultInfo(
   dex: SupportedDex,
   vaultAddress: string,
   jsonProvider?: JsonRpcProvider,
+  signal?: AbortSignal,
 ): Promise<IchiVault> {
+  if (signal) signal.throwIfAborted();
   const key = `vault-${chainId}-${dex}-${vaultAddress}`;
   const ttl = TTL_6H;
   const cachedData = cache.get(key);
@@ -138,31 +153,37 @@ export async function getIchiVaultInfo(
   const thisQuery = getVaultQuery(chainId, dex);
 
   if (url === 'none' && jsonProvider) {
-    const result = await getVaultInfoFromContract(vaultAddress, jsonProvider);
+    const result = await getVaultInfoFromContract(vaultAddress, jsonProvider, signal);
+    if (signal) signal.throwIfAborted();
     cache.set(key, result, ttl);
     return result;
   }
   try {
     if (publishedUrl) {
-      const result = await sendVaultQueryRequest(publishedUrl, vaultAddress, thisQuery, isAmplifiHosted);
+      const result = await sendVaultQueryRequest(publishedUrl, vaultAddress, thisQuery, isAmplifiHosted, signal);
+      if (signal) signal.throwIfAborted();
       const normalizedResult = normalizeVaultData(result);
       cache.set(key, normalizedResult, ttl);
       return normalizedResult;
     }
     throw new Error(`Published URL is invalid for ${vaultAddress}`);
   } catch (error) {
+    if (signal) signal.throwIfAborted();
     if (publishedUrl) {
       console.error('Request to published graph URL failed:', error);
     }
     try {
-      const result = await sendVaultQueryRequest(url, vaultAddress, thisQuery);
+      const result = await sendVaultQueryRequest(url, vaultAddress, thisQuery, undefined, signal);
+      if (signal) signal.throwIfAborted();
       const normalizedResult = normalizeVaultData(result);
       cache.set(key, normalizedResult, ttl);
       return normalizedResult;
     } catch (error2) {
+      if (signal) signal.throwIfAborted();
       console.error('Request to public graph URL failed:', error2);
       if (jsonProvider) {
-        const result = await getVaultInfoFromContract(vaultAddress, jsonProvider);
+        const result = await getVaultInfoFromContract(vaultAddress, jsonProvider, signal);
+        if (signal) signal.throwIfAborted();
         cache.set(key, result, ttl);
         return result;
       } else {
@@ -277,9 +298,13 @@ export async function validateVaultData(
   vaultAddress: string,
   jsonProvider: JsonRpcProvider,
   dex: SupportedDex,
+  signal?: AbortSignal,
 ): Promise<{ chainId: SupportedChainId; vault: IchiVault }> {
+  if (signal) signal.throwIfAborted();
   const chainId = await getChainId(jsonProvider);
-  const vault = await getIchiVaultInfo(chainId, dex, vaultAddress, jsonProvider);
+  if (signal) signal.throwIfAborted();
+  const vault = await getIchiVaultInfo(chainId, dex, vaultAddress, jsonProvider, signal);
+  if (signal) signal.throwIfAborted();
 
   return { chainId, vault };
 }
