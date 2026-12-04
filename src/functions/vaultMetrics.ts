@@ -1,14 +1,6 @@
 /* eslint-disable import/prefer-default-export */
 import { JsonRpcProvider } from 'ethers';
-import {
-  DepositTokenRatio,
-  Fees,
-  SupportedDex,
-  TotalAmounts,
-  VaultMetrics,
-  VaultTransactionEvent,
-  ichiVaultDecimals,
-} from '../types';
+import { DepositTokenRatio, SupportedDex, TotalAmounts, VaultMetrics, ichiVaultDecimals } from '../types';
 // eslint-disable-next-line import/no-cycle
 import { validateVaultData } from './vault';
 import { getTokenDecimals } from './_totalBalances';
@@ -20,15 +12,18 @@ import formatBigInt from '../utils/formatBigInt';
 import { getAverageDtr, getDtrAtFeeCollectionEvent, getDtrAtTransactionEvent } from './calculateDtr';
 import { getTotalFeesAmountInBaseTokens } from './calculateFees';
 import { getLpPriceAt } from './calculateApr';
-import { _getDeposits, _getFeesCollectedEvents, _getRebalances, _getWithdraws } from './_vaultEvents';
+import { readMetricEvents } from './_vaultEvents';
 
 export async function getVaultMetrics(
   vaultAddress: string,
   jsonProvider: JsonRpcProvider,
   dex: SupportedDex,
   timeIntervals?: number[],
+  signal?: AbortSignal,
 ): Promise<(VaultMetrics | null)[]> {
+  if (signal) signal.throwIfAborted();
   const { chainId, vault } = await validateVaultData(vaultAddress, jsonProvider, dex);
+  if (signal) signal.throwIfAborted();
 
   // Use subgraph decimals if available (v2), otherwise fall back to RPC
   const [decimals0, decimals1] =
@@ -51,6 +46,7 @@ export async function getVaultMetrics(
   let currTvl = 0;
   let currentDtrPercent = 0;
   try {
+    if (signal) signal.throwIfAborted();
     // Read supply live with the totals: vault info is cached, so its subgraph totalSupply can be stale.
     const [totalAmountsBN, poolAddress, totalSupplyBN] = await Promise.all([
       vaultContract.getTotalAmounts(),
@@ -65,6 +61,7 @@ export async function getVaultMetrics(
       1: formatBigInt(totalAmountsBN.total1, decimals1),
     } as TotalAmounts;
 
+    if (signal) signal.throwIfAborted();
     const sqrtPrice = await getSqrtPriceFromPool(poolAddress, jsonProvider, chainId, dex);
     const price = getPrice(isInv, sqrtPrice, depositTokenDecimals, scarceTokenDecimals, 15);
 
@@ -91,22 +88,18 @@ export async function getVaultMetrics(
         : (total1Num / (total1Num + total0Num * price)) * 100;
     }
   } catch (e) {
+    if (signal) signal.throwIfAborted();
     console.error(`Could not get LP price from vault ${vaultAddress} `);
     throw e;
   }
 
-  // Parallelize all subgraph event queries
-  const [rebalances, collectedFees, deposits, withdraws] = await Promise.all([
-    _getRebalances(vaultAddress, chainId, dex) as Promise<Fees[]>,
-    _getFeesCollectedEvents(vaultAddress, chainId, dex) as Promise<Fees[]>,
-    _getDeposits(vaultAddress, chainId, dex) as Promise<VaultTransactionEvent[]>,
-    _getWithdraws(vaultAddress, chainId, dex) as Promise<VaultTransactionEvent[]>,
-  ]);
-
-  if (!rebalances) throw new Error(`Error getting vault rebalances on ${chainId} for ${vaultAddress}`);
-  if (!collectedFees) throw new Error(`Error getting vault collected fees on ${chainId} for ${vaultAddress}`);
-  if (!deposits) throw new Error(`Error getting vault deposits on ${chainId} for ${vaultAddress}`);
-  if (!withdraws) throw new Error(`Error getting vault withdraws on ${chainId} for ${vaultAddress}`);
+  const { rows, sourceTimestamp } = await readMetricEvents(vaultAddress, chainId, dex, signal);
+  const {
+    vaultRebalances: rebalances,
+    vaultCollectFees: collectedFees = [],
+    vaultDeposits: deposits,
+    vaultWithdraws: withdraws,
+  } = rows;
 
   const vaultEvents = [...deposits, ...withdraws, ...rebalances, ...collectedFees].sort(
     (a, b) => Number(b.createdAtTimestamp) - Number(a.createdAtTimestamp), // recent events first
@@ -165,6 +158,7 @@ export async function getVaultMetrics(
     const feeApr = d !== 0 && currTvl !== 0 ? (((totalFeesAmount / d) * 365) / currTvl) * 100 : 0;
 
     result.push({
+      sourceTimestamp,
       timeInterval: d,
       lpPriceChange: priceChange,
       lpApr,

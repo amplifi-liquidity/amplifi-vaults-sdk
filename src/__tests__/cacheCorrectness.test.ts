@@ -41,12 +41,10 @@ jest.mock('../graphql/constants', () => ({
   ),
 }));
 jest.mock('../graphql/functions', () => ({
+  ...jest.requireActual('../graphql/functions'),
   sendFeeAprQueryRequest: jest.fn(),
   sendAllEventsQueryRequest: jest.fn(),
-  sendRebalancesQueryRequest: jest.fn(),
-  sendCollectFeesQueryRequest: jest.fn(),
-  sendDepositsQueryRequest: jest.fn(),
-  sendWithdrawsQueryRequest: jest.fn(),
+  readIndexedEventPage: jest.fn(),
 }));
 
 const address = '0x1111111111111111111111111111111111111111';
@@ -104,16 +102,20 @@ test('same-address fee APR requests are isolated by chain and DEX', async () => 
   expect(feeRequest).toHaveBeenCalledTimes(3);
 });
 
-test('numeric zero fee APR remains measured zero; null and missing periods stay unavailable', async () => {
-  feeRequest.mockResolvedValue({
+test('numeric zero fee APR remains measured zero; explicit null periods stay unavailable and omitted fields reject', async () => {
+  feeRequest.mockResolvedValueOnce({
     ichiVault: {
       feeApr_1d: 0,
       feeApr_3d: null,
       feeApr_7d: 0,
+      feeApr_30d: null,
       feeApr_60d: 0,
+      feeApr_90d: null,
     },
+    sourceTimestamp: 1791270000,
   });
   expect(await getFeeAprs(address, provider(57073), SupportedDex.Reservoir)).toEqual({
+    sourceTimestamp: 1791270000,
     feeApr_1d: 0,
     feeApr_3d: null,
     feeApr_7d: 0,
@@ -121,36 +123,55 @@ test('numeric zero fee APR remains measured zero; null and missing periods stay 
     feeApr_60d: 0,
     feeApr_90d: null,
   });
+
+  cache.flushAll();
+  feeRequest.mockResolvedValue({
+    ichiVault: {
+      feeApr_1d: 0,
+      feeApr_3d: null,
+      feeApr_7d: 0,
+      feeApr_60d: 0,
+    },
+    sourceTimestamp: 1791270000,
+  });
+  expect(await getFeeAprs(address, provider(57073), SupportedDex.Reservoir)).toBeNull();
 });
 
 const readers = [
-  { name: 'all events', read: _getAllEvents, request: requests.sendAllEventsQueryRequest },
-  { name: 'sorted all events', read: _getAllVaultEvents, request: requests.sendAllEventsQueryRequest },
-  { name: 'rebalances', read: _getRebalances, request: requests.sendRebalancesQueryRequest },
-  { name: 'collect fees', read: _getFeesCollectedEvents, request: requests.sendCollectFeesQueryRequest },
-  { name: 'deposits', read: _getDeposits, request: requests.sendDepositsQueryRequest },
-  { name: 'withdraws', read: _getWithdraws, request: requests.sendWithdrawsQueryRequest },
+  { name: 'all events', read: _getAllEvents, request: requests.sendAllEventsQueryRequest, field: null },
+  { name: 'sorted all events', read: _getAllVaultEvents, request: requests.sendAllEventsQueryRequest, field: null },
+  { name: 'rebalances', read: _getRebalances, request: requests.readIndexedEventPage, field: 'vaultRebalances' },
+  {
+    name: 'collect fees',
+    read: _getFeesCollectedEvents,
+    request: requests.readIndexedEventPage,
+    field: 'vaultCollectFees',
+  },
+  { name: 'deposits', read: _getDeposits, request: requests.readIndexedEventPage, field: 'vaultDeposits' },
+  { name: 'withdraws', read: _getWithdraws, request: requests.readIndexedEventPage, field: 'vaultWithdraws' },
 ];
 
 readers.forEach((reader) => {
-  const response = (id: string) => {
-    const events = [{ id, createdAtTimestamp: '1791270000' }];
-    return reader.request === requests.sendAllEventsQueryRequest ? { vaultRebalances: events } : events;
+  const response = (tag: string) => {
+    const events = [{ id: tag, totalAmount0: tag, createdAtTimestamp: '1791270000' }];
+    return reader.field
+      ? { rows: { [reader.field]: events }, sourceTimestamp: 1791270000, pin: null }
+      : { vaultRebalances: events };
   };
   test(`${reader.name}: cache expires after two minutes`, async () => {
     const request = reader.request as jest.Mock;
     request.mockResolvedValueOnce(response('old')).mockResolvedValueOnce(response('new'));
     expect((await reader.read(address, SupportedChainId.ink, SupportedDex.Reservoir, 7))[0]).toMatchObject({
-      id: 'old',
+      totalAmount0: 'old',
     });
     now += 120000 - 1;
     expect((await reader.read(address, SupportedChainId.ink, SupportedDex.Reservoir, 7))[0]).toMatchObject({
-      id: 'old',
+      totalAmount0: 'old',
     });
     expect(request).toHaveBeenCalledTimes(1);
     now += 2;
     expect((await reader.read(address, SupportedChainId.ink, SupportedDex.Reservoir, 7))[0]).toMatchObject({
-      id: 'new',
+      totalAmount0: 'new',
     });
     expect(request).toHaveBeenCalledTimes(2);
   });
@@ -163,16 +184,16 @@ readers.forEach((reader) => {
       .mockResolvedValueOnce(response('velo'))
       .mockResolvedValueOnce(response('thirty-days'));
     expect((await reader.read(address, SupportedChainId.ink, SupportedDex.Reservoir, 7))[0]).toMatchObject({
-      id: 'ink',
+      totalAmount0: 'ink',
     });
     expect((await reader.read(address, SupportedChainId.base, SupportedDex.Reservoir, 7))[0]).toMatchObject({
-      id: 'base',
+      totalAmount0: 'base',
     });
     expect((await reader.read(address, SupportedChainId.ink, SupportedDex.Velodrome, 7))[0]).toMatchObject({
-      id: 'velo',
+      totalAmount0: 'velo',
     });
     expect((await reader.read(address, SupportedChainId.ink, SupportedDex.Reservoir, 30))[0]).toMatchObject({
-      id: 'thirty-days',
+      totalAmount0: 'thirty-days',
     });
     expect(request).toHaveBeenCalledTimes(4);
   });
@@ -183,14 +204,16 @@ test('unsupported collected-fee capability cache expires after 24 hours', async 
   config.supportsCollectFees = false;
   expect(await _getFeesCollectedEvents(address, SupportedChainId.ink, SupportedDex.Reservoir, 7)).toEqual([]);
   config.supportsCollectFees = true;
-  (requests.sendCollectFeesQueryRequest as jest.Mock).mockResolvedValue([
-    { id: 'enabled', createdAtTimestamp: '1791270000' },
-  ]);
+  (requests.readIndexedEventPage as jest.Mock).mockResolvedValue({
+    rows: { vaultCollectFees: [{ id: 'enabled', totalAmount0: 'enabled', createdAtTimestamp: '1791270000' }] },
+    sourceTimestamp: 1791270000,
+    pin: null,
+  });
   now += 24 * 60 * 60 * 1000 - 1;
   expect(await _getFeesCollectedEvents(address, SupportedChainId.ink, SupportedDex.Reservoir, 7)).toEqual([]);
-  expect(requests.sendCollectFeesQueryRequest).not.toHaveBeenCalled();
+  expect(requests.readIndexedEventPage).not.toHaveBeenCalled();
   now += 2;
   expect((await _getFeesCollectedEvents(address, SupportedChainId.ink, SupportedDex.Reservoir, 7))[0]).toMatchObject({
-    id: 'enabled',
+    totalAmount0: 'enabled',
   });
 });

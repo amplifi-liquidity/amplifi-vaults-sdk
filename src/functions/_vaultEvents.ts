@@ -1,3 +1,4 @@
+/* eslint-disable no-redeclare */
 /* eslint-disable no-underscore-dangle */
 /* eslint-disable camelcase */
 /* eslint-disable no-await-in-loop */
@@ -7,23 +8,19 @@
 import { SupportedDex, SupportedChainId, Fees, VaultTransactionEvent, VaultState } from '../types';
 // eslint-disable import/no-cycle
 import { graphUrls } from '../graphql/constants';
-import {
-  allEventsNoCollectFeesQuery,
-  allEventsQuery,
-  rebalancesQuery,
-  vaultCollectFeesQuery,
-  vaultDepositsQuery,
-  vaultWithdrawsQuery,
-} from '../graphql/queries';
+import { allEventsNoCollectFeesQuery, allEventsQuery } from '../graphql/queries';
 import { daysToMilliseconds } from '../utils/timestamps';
 import { getGraphUrls } from '../utils/getGraphUrls';
 import cache, { TTL_24H, TTL_2M } from '../utils/cache';
 import {
+  EventPageFilter,
+  EventPagePin,
+  IndexedEventPage,
+  IndexedEventRow,
+  VaultEventField,
+  oldestSourceTimestamp,
+  readIndexedEventPage,
   sendAllEventsQueryRequest,
-  sendCollectFeesQueryRequest,
-  sendDepositsQueryRequest,
-  sendRebalancesQueryRequest,
-  sendWithdrawsQueryRequest,
 } from '../graphql/functions';
 
 export async function _getAllEvents(
@@ -158,73 +155,196 @@ export async function _getAllEvents(
   return allEvents;
 }
 
+export interface MetricEventsRows {
+  vaultRebalances: Fees[];
+  vaultCollectFees?: Fees[];
+  vaultDeposits: VaultTransactionEvent[];
+  vaultWithdraws: VaultTransactionEvent[];
+}
+
+export interface EventBundleSnapshot<TRows = Record<string, VaultState[]>> {
+  rows: TRows;
+  sourceTimestamp: number | null;
+}
+
+export interface IndexedEventsResult<T> {
+  rows: T[];
+  sourceTimestamp: number | null | undefined;
+}
+
+interface CachedEventBundle<TRows = Record<string, VaultState[]>> {
+  rows: TRows;
+  sourceTimestamp: number | null | undefined;
+}
+
+function stripEventId(entry: IndexedEventRow): VaultState {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { id, ...row } = entry;
+  return row;
+}
+
+// A metric window reads all of its event collections in one initial operation.
+// A continuation can use either endpoint, but only at the original deployment and block.
+async function readEventBundle<TRows = Record<string, VaultState[]>>(
+  key: string,
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days: number | undefined,
+  signal: AbortSignal | undefined,
+  fields: VaultEventField[],
+  label: string,
+): Promise<EventBundleSnapshot<TRows>> {
+  if (signal) signal.throwIfAborted();
+  const cached = cache.get<EventBundleSnapshot<TRows>>(key);
+  if (cached) {
+    return cached;
+  }
+  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const start = days ? String(Math.trunc((Date.now() - daysToMilliseconds(days)) / 1000)) : '0';
+  const filters: Partial<Record<VaultEventField, EventPageFilter>> = Object.fromEntries(
+    fields.map((field) => [field, { vault: vaultAddress, createdAtTimestamp_gt: start }]),
+  );
+  const rows: Record<string, VaultState[]> = Object.fromEntries(fields.map((field) => [field, []]));
+  let pin: EventPagePin | null | undefined;
+  const timestamps: (number | null)[] = [];
+  const endpoints: [string | undefined, boolean][] = [
+    [publishedUrl, isAmplifiHosted],
+    [url, false],
+  ];
+  while (Object.keys(filters).length) {
+    let page: IndexedEventPage | undefined;
+    for (let i = 0; i < endpoints.length; i += 1) {
+      const [endpoint, hosted] = endpoints[i];
+      if (endpoint) {
+        try {
+          page = await readIndexedEventPage(endpoint, filters, hosted, signal, pin);
+          break;
+        } catch {
+          if (signal) signal.throwIfAborted();
+          console.error('Vault event page unavailable');
+        }
+      }
+    }
+    if (!page) {
+      throw new Error(`Could not get ${label} for vault ${vaultAddress} on chain ${chainId}`);
+    }
+    if (!pin) {
+      pin = page.pin;
+    }
+    timestamps.push(page.sourceTimestamp);
+    (Object.entries(page.rows) as [VaultEventField, IndexedEventRow[]][]).forEach(([field, batch]) => {
+      batch.forEach((entry) => {
+        rows[field].push(stripEventId(entry));
+      });
+      if (batch.length === 1000) {
+        filters[field]!.id_gt = batch[batch.length - 1].id;
+      } else {
+        delete filters[field];
+      }
+    });
+  }
+  if (signal) signal.throwIfAborted();
+  Object.values(rows).forEach((group) => {
+    group.sort((a, b) => Number(a.createdAtTimestamp) - Number(b.createdAtTimestamp));
+  });
+  const snapshot: EventBundleSnapshot<TRows> = {
+    rows: rows as unknown as TRows,
+    sourceTimestamp: oldestSourceTimestamp(timestamps),
+  };
+  cache.set(key, snapshot, TTL_2M);
+  return snapshot;
+}
+
+async function readEventPages<T extends VaultState>(
+  key: string,
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days: number | undefined,
+  withSource: boolean | undefined,
+  signal: AbortSignal | undefined,
+  field: VaultEventField,
+  label: string,
+  supported = true,
+): Promise<T[] | IndexedEventsResult<T>> {
+  if (signal) signal.throwIfAborted();
+  if (!supported) {
+    const cached = cache.get<CachedEventBundle>(key);
+    if (cached) {
+      return withSource
+        ? { rows: cached.rows[field] as T[], sourceTimestamp: cached.sourceTimestamp }
+        : (cached.rows[field] as T[]);
+    }
+    const empty: CachedEventBundle = { rows: { [field]: [] }, sourceTimestamp: undefined };
+    cache.set(key, empty, TTL_24H);
+    return withSource ? { rows: [], sourceTimestamp: undefined } : [];
+  }
+  const snapshot = await readEventBundle(key, vaultAddress, chainId, dex, days, signal, [field], label);
+  return withSource
+    ? { rows: snapshot.rows[field] as T[], sourceTimestamp: snapshot.sourceTimestamp }
+    : (snapshot.rows[field] as T[]);
+}
+
+export function readMetricEvents(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  signal?: AbortSignal,
+): Promise<EventBundleSnapshot<MetricEventsRows>> {
+  const fields: VaultEventField[] = ['vaultRebalances', 'vaultDeposits', 'vaultWithdraws'];
+  if (graphUrls[chainId]?.[dex]?.supportsCollectFees) {
+    fields.push('vaultCollectFees');
+  }
+  return readEventBundle<MetricEventsRows>(
+    `metric-events-${chainId}-${dex}-${vaultAddress}`,
+    vaultAddress,
+    chainId,
+    dex,
+    undefined,
+    signal,
+    fields,
+    'events',
+  );
+}
+
 // eslint-disable-next-line no-underscore-dangle
 export async function _getRebalances(
   vaultAddress: string,
   chainId: SupportedChainId,
   dex: SupportedDex,
   days?: number,
-): Promise<Fees[]> {
+  withSource?: false,
+  signal?: AbortSignal,
+): Promise<Fees[]>;
+export async function _getRebalances(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days: number | undefined,
+  withSource: true,
+  signal?: AbortSignal,
+): Promise<IndexedEventsResult<Fees>>;
+export async function _getRebalances(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days?: number,
+  withSource?: boolean,
+  signal?: AbortSignal,
+): Promise<Fees[] | IndexedEventsResult<Fees>> {
   const key = `rebalances-${chainId}-${dex}-${vaultAddress}-${days}`;
-  const cachedData = cache.get(key);
-  if (cachedData) {
-    return cachedData as Fees[];
-  }
-
-  const ttl = TTL_2M;
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
-
-  const currTimestamp = Date.now();
-  const startTimestamp = days
-    ? parseInt(((currTimestamp - daysToMilliseconds(days)) / 1000).toString()).toString()
-    : '0';
-
-  const rebalances = [] as Fees[];
-  let endOfData = false;
-  let lastTimestamp = startTimestamp;
-
-  while (!endOfData) {
-    let result;
-    try {
-      if (publishedUrl) {
-        result = await sendRebalancesQueryRequest(
-          publishedUrl,
-          vaultAddress,
-          startTimestamp,
-          rebalancesQuery(lastTimestamp),
-          isAmplifiHosted,
-        );
-      } else {
-        throw new Error(`Published URL is invalid for dex ${dex} on chain ${chainId}`);
-      }
-    } catch (error) {
-      if (publishedUrl) {
-        console.error('Request to published graph URL failed:', error);
-      }
-      try {
-        result = await sendRebalancesQueryRequest(url, vaultAddress, startTimestamp, rebalancesQuery(lastTimestamp));
-      } catch (error2) {
-        console.error('Request to public graph URL failed:', error2);
-        throw new Error(`Could not get rebalances for vault ${vaultAddress} on chain ${chainId}`);
-      }
-    }
-
-    if (result && result.length > 0) {
-      rebalances.push(...result);
-
-      if (result.length < 1000) {
-        endOfData = true;
-      } else {
-        // Update the cursor to the timestamp of the last item
-        lastTimestamp = result[result.length - 1].createdAtTimestamp;
-      }
-    } else {
-      endOfData = true;
-    }
-  }
-  cache.set(key, rebalances, ttl);
-
-  return rebalances;
+  return readEventPages<Fees>(
+    key,
+    vaultAddress,
+    chainId,
+    dex,
+    days,
+    withSource,
+    signal,
+    'vaultRebalances',
+    'rebalances',
+  );
 }
 
 // eslint-disable-next-line no-underscore-dangle
@@ -233,78 +353,38 @@ export async function _getFeesCollectedEvents(
   chainId: SupportedChainId,
   dex: SupportedDex,
   days?: number,
-): Promise<Fees[]> {
+  withSource?: false,
+  signal?: AbortSignal,
+): Promise<Fees[]>;
+export async function _getFeesCollectedEvents(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days: number | undefined,
+  withSource: true,
+  signal?: AbortSignal,
+): Promise<IndexedEventsResult<Fees>>;
+export async function _getFeesCollectedEvents(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days?: number,
+  withSource?: boolean,
+  signal?: AbortSignal,
+): Promise<Fees[] | IndexedEventsResult<Fees>> {
   const key = `fees-${chainId}-${dex}-${vaultAddress}-${days}`;
-  const cachedData = cache.get(key);
-  if (cachedData) {
-    return cachedData as Fees[];
-  }
-
-  const ttl = TTL_2M;
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
-
-  const supportsCollectFees = graphUrls[chainId as SupportedChainId]![dex]?.supportsCollectFees;
-  if (!supportsCollectFees) {
-    const result = [] as unknown as Promise<Fees[]>;
-    cache.set(key, result, TTL_24H);
-    return result;
-  }
-
-  const currTimestamp = Date.now();
-  const startTimestamp = days
-    ? parseInt(((currTimestamp - daysToMilliseconds(days)) / 1000).toString()).toString()
-    : '0';
-
-  const otherFees = [] as Fees[];
-  let endOfData = false;
-  let lastTimestamp = startTimestamp;
-
-  while (!endOfData) {
-    let result;
-    try {
-      if (publishedUrl) {
-        result = await sendCollectFeesQueryRequest(
-          publishedUrl,
-          vaultAddress,
-          startTimestamp,
-          vaultCollectFeesQuery(lastTimestamp),
-          isAmplifiHosted,
-        );
-      } else {
-        throw new Error(`Published URL is invalid for dex ${dex} on chain ${chainId}`);
-      }
-    } catch (error) {
-      if (publishedUrl) {
-        console.error('Request to published graph URL failed:', error);
-      }
-      try {
-        result = await sendCollectFeesQueryRequest(
-          url,
-          vaultAddress,
-          startTimestamp,
-          vaultCollectFeesQuery(lastTimestamp),
-        );
-      } catch (error2) {
-        console.error('Request to public graph URL failed:', error2);
-        throw new Error(`Could not get collected fees for vault ${vaultAddress} on chain ${chainId}`);
-      }
-    }
-    if (result && result.length > 0) {
-      otherFees.push(...result);
-
-      if (result.length < 1000) {
-        endOfData = true;
-      } else {
-        // Update the cursor to the timestamp of the last item
-        lastTimestamp = result[result.length - 1].createdAtTimestamp;
-      }
-    } else {
-      endOfData = true;
-    }
-  }
-  cache.set(key, otherFees, ttl);
-
-  return otherFees;
+  return readEventPages<Fees>(
+    key,
+    vaultAddress,
+    chainId,
+    dex,
+    days,
+    withSource,
+    signal,
+    'vaultCollectFees',
+    'collected fees',
+    Boolean(graphUrls[chainId]?.[dex]?.supportsCollectFees),
+  );
 }
 
 // eslint-disable-next-line no-underscore-dangle
@@ -313,67 +393,37 @@ export async function _getDeposits(
   chainId: SupportedChainId,
   dex: SupportedDex,
   days?: number,
-): Promise<VaultTransactionEvent[]> {
+  withSource?: false,
+  signal?: AbortSignal,
+): Promise<VaultTransactionEvent[]>;
+export async function _getDeposits(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days: number | undefined,
+  withSource: true,
+  signal?: AbortSignal,
+): Promise<IndexedEventsResult<VaultTransactionEvent>>;
+export async function _getDeposits(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days?: number,
+  withSource?: boolean,
+  signal?: AbortSignal,
+): Promise<VaultTransactionEvent[] | IndexedEventsResult<VaultTransactionEvent>> {
   const key = `deposits-${chainId}-${dex}-${vaultAddress}-${days}`;
-  const cachedData = cache.get(key);
-  if (cachedData) {
-    return cachedData as VaultTransactionEvent[];
-  }
-
-  const ttl = TTL_2M;
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
-
-  const currTimestamp = Date.now();
-  const startTimestamp = days
-    ? parseInt(((currTimestamp - daysToMilliseconds(days)) / 1000).toString()).toString()
-    : '0';
-
-  const depositEvents = [] as VaultTransactionEvent[];
-  let endOfData = false;
-  let lastTimestamp = startTimestamp;
-
-  while (!endOfData) {
-    let result;
-    try {
-      if (publishedUrl) {
-        result = await sendDepositsQueryRequest(
-          publishedUrl,
-          vaultAddress,
-          startTimestamp,
-          vaultDepositsQuery(lastTimestamp),
-          isAmplifiHosted,
-        );
-      } else {
-        throw new Error(`Published URL is invalid for dex ${dex} on chain ${chainId}`);
-      }
-    } catch (error) {
-      if (publishedUrl) {
-        console.error('Request to published graph URL failed:', error);
-      }
-      try {
-        result = await sendDepositsQueryRequest(url, vaultAddress, startTimestamp, vaultDepositsQuery(lastTimestamp));
-      } catch (error2) {
-        console.error('Request to public graph URL failed:', error2);
-        throw new Error(`Could not get deposits for vault ${vaultAddress} on chain ${chainId}`);
-      }
-    }
-
-    if (result && result.length > 0) {
-      depositEvents.push(...result);
-
-      if (result.length < 1000) {
-        endOfData = true;
-      } else {
-        // Update the cursor to the timestamp of the last item
-        lastTimestamp = result[result.length - 1].createdAtTimestamp;
-      }
-    } else {
-      endOfData = true;
-    }
-  }
-  cache.set(key, depositEvents, ttl);
-
-  return depositEvents;
+  return readEventPages<VaultTransactionEvent>(
+    key,
+    vaultAddress,
+    chainId,
+    dex,
+    days,
+    withSource,
+    signal,
+    'vaultDeposits',
+    'deposits',
+  );
 }
 
 // eslint-disable-next-line no-underscore-dangle
@@ -382,67 +432,37 @@ export async function _getWithdraws(
   chainId: SupportedChainId,
   dex: SupportedDex,
   days?: number,
-): Promise<VaultTransactionEvent[]> {
+  withSource?: false,
+  signal?: AbortSignal,
+): Promise<VaultTransactionEvent[]>;
+export async function _getWithdraws(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days: number | undefined,
+  withSource: true,
+  signal?: AbortSignal,
+): Promise<IndexedEventsResult<VaultTransactionEvent>>;
+export async function _getWithdraws(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  days?: number,
+  withSource?: boolean,
+  signal?: AbortSignal,
+): Promise<VaultTransactionEvent[] | IndexedEventsResult<VaultTransactionEvent>> {
   const key = `withdraws-${chainId}-${dex}-${vaultAddress}-${days}`;
-  const cachedData = cache.get(key);
-  if (cachedData) {
-    return cachedData as VaultTransactionEvent[];
-  }
-
-  const ttl = TTL_2M;
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
-
-  const currTimestamp = Date.now();
-  const startTimestamp = days
-    ? parseInt(((currTimestamp - daysToMilliseconds(days)) / 1000).toString()).toString()
-    : '0';
-
-  const withdrawEvents = [] as VaultTransactionEvent[];
-  let endOfData = false;
-  let lastTimestamp = startTimestamp;
-
-  while (!endOfData) {
-    let result;
-    try {
-      if (publishedUrl) {
-        result = await sendWithdrawsQueryRequest(
-          publishedUrl,
-          vaultAddress,
-          startTimestamp,
-          vaultWithdrawsQuery(lastTimestamp),
-          isAmplifiHosted,
-        );
-      } else {
-        throw new Error(`Published URL is invalid for dex ${dex} on chain ${chainId}`);
-      }
-    } catch (error) {
-      if (publishedUrl) {
-        console.error('Request to published graph URL failed:', error);
-      }
-      try {
-        result = await sendWithdrawsQueryRequest(url, vaultAddress, startTimestamp, vaultWithdrawsQuery(lastTimestamp));
-      } catch (error2) {
-        console.error('Request to public graph URL failed:', error2);
-        throw new Error(`Could not get withdraws for vault ${vaultAddress} on chain ${chainId}`);
-      }
-    }
-
-    if (result && result.length > 0) {
-      withdrawEvents.push(...result);
-
-      if (result.length < 1000) {
-        endOfData = true;
-      } else {
-        // Update the cursor to the timestamp of the last item
-        lastTimestamp = result[result.length - 1].createdAtTimestamp;
-      }
-    } else {
-      endOfData = true;
-    }
-  }
-  cache.set(key, withdrawEvents, ttl);
-
-  return withdrawEvents;
+  return readEventPages<VaultTransactionEvent>(
+    key,
+    vaultAddress,
+    chainId,
+    dex,
+    days,
+    withSource,
+    signal,
+    'vaultWithdraws',
+    'withdraws',
+  );
 }
 
 // eslint-disable-next-line no-underscore-dangle

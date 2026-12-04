@@ -6,22 +6,27 @@ import { validateVaultData } from './vault';
 import { graphUrls } from '../graphql/constants';
 import { getGraphUrls } from '../utils/getGraphUrls';
 import cache, { TTL_30M } from '../utils/cache';
-import { FeeAprQueryResponse } from '../types/vaultQueryData';
 import { sendFeeAprQueryRequest } from '../graphql/functions';
+
+type FeeAprField = 'feeApr_1d' | 'feeApr_3d' | 'feeApr_7d' | 'feeApr_30d' | 'feeApr_60d' | 'feeApr_90d';
 
 /**
  * Get fee APR values for a vault from a V2 subgraph
  * @param vaultAddress The address of the vault
  * @param jsonProvider A JsonRpcProvider
  * @param dex The DEX identifier
+ * @param signal Optional AbortSignal to cancel the request
  * @returns Fee APR data for different time periods or null if data not available
  */
 export async function getFeeAprs(
   vaultAddress: string,
   jsonProvider: JsonRpcProvider,
   dex: SupportedDex,
+  signal?: AbortSignal,
 ): Promise<FeeAprData | null> {
+  if (signal) signal.throwIfAborted();
   const { chainId } = await validateVaultData(vaultAddress, jsonProvider, dex);
+  if (signal) signal.throwIfAborted();
   const key = `feeAprs-${chainId}-${dex}-${vaultAddress}`;
   const cachedData = cache.get(key);
   if (cachedData) {
@@ -39,45 +44,54 @@ export async function getFeeAprs(
 
   const extended = dexConfig.supportsExtendedFeeAprs === true;
   const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const fields: FeeAprField[] = ['feeApr_1d', 'feeApr_3d', 'feeApr_7d', 'feeApr_30d'];
+  if (extended) {
+    fields.push('feeApr_60d', 'feeApr_90d');
+  }
+
+  async function readFeeSnapshot(endpoint: string, hosted?: boolean): Promise<FeeAprData | null> {
+    const result = await sendFeeAprQueryRequest(endpoint, vaultAddress, extended, hosted, signal);
+    const snapshot: Record<string, number | null | undefined> = { sourceTimestamp: result.sourceTimestamp };
+    for (let i = 0; i < fields.length; i += 1) {
+      const field = fields[i];
+      const value: unknown = result.ichiVault?.[field];
+      if (
+        value !== null &&
+        !(typeof value === 'number' && Number.isFinite(value)) &&
+        !(typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))
+      ) {
+        return null;
+      }
+      snapshot[field] = value as number | null;
+    }
+    return snapshot as FeeAprData;
+  }
 
   try {
-    let result: FeeAprQueryResponse | null = null;
+    let feeAprData: FeeAprData | null = null;
 
     if (publishedUrl) {
       try {
-        result = await sendFeeAprQueryRequest(publishedUrl, vaultAddress, extended, isAmplifiHosted);
+        feeAprData = await readFeeSnapshot(publishedUrl, isAmplifiHosted);
       } catch (error) {
+        if (signal) signal.throwIfAborted();
         console.error('Request to published graph URL failed:', error);
       }
     }
 
-    if (!result) {
-      try {
-        result = await sendFeeAprQueryRequest(url, vaultAddress, extended);
-      } catch (error) {
-        console.error('Request to public graph URL failed:', error);
-        return null;
-      }
+    if (!feeAprData) {
+      feeAprData = await readFeeSnapshot(url);
     }
 
-    if (!result?.ichiVault) {
+    if (!feeAprData) {
       return null;
     }
 
-    const feeAprData: FeeAprData = {
-      feeApr_1d: result.ichiVault.feeApr_1d ?? null,
-      feeApr_3d: result.ichiVault.feeApr_3d ?? null,
-      feeApr_7d: result.ichiVault.feeApr_7d ?? null,
-      feeApr_30d: result.ichiVault.feeApr_30d ?? null,
-      ...(extended && {
-        feeApr_60d: result.ichiVault.feeApr_60d ?? null,
-        feeApr_90d: result.ichiVault.feeApr_90d ?? null,
-      }),
-    };
-
+    if (signal) signal.throwIfAborted();
     cache.set(key, feeAprData, ttl);
     return feeAprData;
   } catch (error) {
+    if (signal) signal.throwIfAborted();
     console.error(`Could not get fee APRs for vault ${vaultAddress} on chain ${chainId} and dex ${dex}:`, error);
     return null;
   }
