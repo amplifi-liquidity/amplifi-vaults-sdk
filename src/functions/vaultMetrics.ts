@@ -22,7 +22,7 @@ export async function getVaultMetrics(
   signal?: AbortSignal,
 ): Promise<(VaultMetrics | null)[]> {
   if (signal) signal.throwIfAborted();
-  const { chainId, vault } = await validateVaultData(vaultAddress, jsonProvider, dex);
+  const { chainId, vault } = await validateVaultData(vaultAddress, jsonProvider, dex, signal);
   if (signal) signal.throwIfAborted();
 
   // Use subgraph decimals if available (v2), otherwise fall back to RPC

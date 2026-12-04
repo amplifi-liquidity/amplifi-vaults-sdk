@@ -268,15 +268,24 @@ function validateEventRows(
   field: VaultEventField,
   where: EventPageFilter,
   fields: readonly string[],
+  maxTimestamp: number,
 ): asserts rows is IndexedEventRow[] {
   if (!Array.isArray(rows)) {
     throw new Error(`Missing event page: ${field}`);
   }
+  if (!isUnsignedInteger(where.createdAtTimestamp_gt) || !Number.isSafeInteger(Number(where.createdAtTimestamp_gt))) {
+    throw new Error(`Invalid event filter: ${field}`);
+  }
+  const minTimestamp = Number(where.createdAtTimestamp_gt);
   const vaultAddress = where.vault.toLowerCase();
   let previousId = where.id_gt;
   rows.forEach((row) => {
-    // A bad event time would silently drop a row from the windows. A repeated
-    // or unordered ID could double-count events or skip the rest of a page.
+    const eventTimestamp =
+      row && typeof row === 'object' && isUnsignedInteger((row as Record<string, unknown>).createdAtTimestamp)
+        ? Number((row as Record<string, unknown>).createdAtTimestamp)
+        : Number.NaN;
+    // A bad or out-of-window event time would silently skew trailing windows.
+    // A repeated or unordered ID could double-count events or skip the rest of a page.
     if (
       !row ||
       typeof row !== 'object' ||
@@ -285,8 +294,9 @@ function validateEventRows(
       typeof row.id !== 'string' ||
       !row.id ||
       (previousId !== undefined && row.id <= previousId) ||
-      !isUnsignedInteger(row.createdAtTimestamp) ||
-      !Number.isSafeInteger(Number(row.createdAtTimestamp)) ||
+      !Number.isSafeInteger(eventTimestamp) ||
+      eventTimestamp <= minTimestamp ||
+      eventTimestamp > maxTimestamp ||
       !fields.every((name) => isUnsignedInteger((row as Record<string, unknown>)[name]))
     ) {
       throw new Error(`Invalid event row: ${field}`);
@@ -342,10 +352,11 @@ export async function readIndexedEventPage(
   if (expected && (expected.hash !== pin?.hash || expected.deployment !== pin?.deployment)) {
     throw new Error('Vault event snapshot changed');
   }
+  const maxTimestamp = sourceTimestamp ?? Math.floor(Date.now() / 1000);
   const rows: Partial<Record<VaultEventField, IndexedEventRow[]>> = {};
   (Object.entries(filters) as [VaultEventField, EventPageFilter][]).forEach(([field, where]) => {
     const fieldRows = data?.[field];
-    validateEventRows(fieldRows, field, where, fieldLists[field]!);
+    validateEventRows(fieldRows, field, where, fieldLists[field]!, maxTimestamp);
     if (fieldRows.length > 1000 || (fieldRows.length === 1000 && !pin)) {
       throw new Error('Unverifiable vault event continuation');
     }

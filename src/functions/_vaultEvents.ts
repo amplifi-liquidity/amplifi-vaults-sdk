@@ -201,7 +201,7 @@ async function readEventBundle<TRows = Record<string, VaultState[]>>(
     return cached;
   }
   const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
-  const start = days ? String(Math.trunc((Date.now() - daysToMilliseconds(days)) / 1000)) : '0';
+  const start = days ? String(Math.max(0, Math.trunc((Date.now() - daysToMilliseconds(days)) / 1000))) : '0';
   const filters: Partial<Record<VaultEventField, EventPageFilter>> = Object.fromEntries(
     fields.map((field) => [field, { vault: vaultAddress, createdAtTimestamp_gt: start }]),
   );

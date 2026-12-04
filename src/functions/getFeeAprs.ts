@@ -25,7 +25,7 @@ export async function getFeeAprs(
   signal?: AbortSignal,
 ): Promise<FeeAprData | null> {
   if (signal) signal.throwIfAborted();
-  const { chainId } = await validateVaultData(vaultAddress, jsonProvider, dex);
+  const { chainId } = await validateVaultData(vaultAddress, jsonProvider, dex, signal);
   if (signal) signal.throwIfAborted();
   const key = `feeAprs-${chainId}-${dex}-${vaultAddress}`;
   const cachedData = cache.get(key);
@@ -55,14 +55,19 @@ export async function getFeeAprs(
     for (let i = 0; i < fields.length; i += 1) {
       const field = fields[i];
       const value: unknown = result.ichiVault?.[field];
-      if (
-        value !== null &&
-        !(typeof value === 'number' && Number.isFinite(value)) &&
-        !(typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))
-      ) {
+      if (value === null) {
+        snapshot[field] = null;
+      } else if (typeof value === 'number' && Number.isFinite(value)) {
+        snapshot[field] = value;
+      } else if (typeof value === 'string' && value.trim() !== '') {
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed)) {
+          return null;
+        }
+        snapshot[field] = parsed;
+      } else {
         return null;
       }
-      snapshot[field] = value as number | null;
     }
     return snapshot as FeeAprData;
   }
@@ -79,6 +84,7 @@ export async function getFeeAprs(
       }
     }
 
+    if (signal) signal.throwIfAborted();
     if (!feeAprData) {
       feeAprData = await readFeeSnapshot(url);
     }

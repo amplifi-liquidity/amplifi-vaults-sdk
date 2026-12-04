@@ -573,3 +573,186 @@ test('AbortSignal stops pre-aborted and in-flight requests and prevents late cac
   expect((await getFeeAprs(address, provider, SupportedDex.Velodrome))?.sourceTimestamp).toBe(timestamp);
   expect(feeCalls).toBe(2);
 });
+
+test('cancellation during real vault metadata lookup stops fallback requests and 6-hour cache writes', async () => {
+  const realProvider = {
+    getNetwork: async () => ({ chainId: BigInt(SupportedChainId.ink) }),
+  } as unknown as JsonRpcProvider;
+  const contractSpy = jest.spyOn(contracts, 'getIchiVaultContract');
+  const vaultCacheKey = `vault-${SupportedChainId.ink}-${SupportedDex.Velodrome}-${address}`;
+  const vaultPayload = {
+    ichiVault: {
+      id: address,
+      token0: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      token1: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      allowToken0: true,
+      allowToken1: false,
+      decimals0: 18,
+      decimals1: 18,
+    },
+  };
+
+  // Case 1: primary vault metadata request resolves late after abort
+  const lateController = new AbortController();
+  const lateStarted = deferred();
+  const lateResume = deferred();
+  const lateSignals: AbortSignal[] = [];
+  transport.mockImplementation(async ({ signal }: { signal: AbortSignal }) => {
+    lateSignals.push(signal);
+    lateStarted.resolve();
+    await lateResume.promise;
+    return vaultPayload;
+  });
+
+  const pendingLate = getFeeAprs(address, realProvider, SupportedDex.Velodrome, lateController.signal);
+  await lateStarted.promise;
+  lateController.abort(new Error('metadata late cancelled'));
+  lateResume.resolve();
+  await expect(pendingLate).rejects.toThrow('metadata late cancelled');
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(lateSignals).toHaveLength(1);
+  expect(lateSignals[0].aborted).toBe(true);
+  expect(contractSpy).not.toHaveBeenCalled();
+  expect(cache.get(vaultCacheKey)).toBeUndefined();
+
+  // Case 2: primary vault metadata request fails after abort (must not fall back to public URL or contract RPC)
+  transport.mockReset();
+  const rejectController = new AbortController();
+  const rejectStarted = deferred();
+  const rejectResume = deferred();
+  transport.mockImplementation(async () => {
+    rejectStarted.resolve();
+    await rejectResume.promise;
+    throw new Error('primary aborted');
+  });
+
+  const pendingReject = getFeeAprs(address, realProvider, SupportedDex.Velodrome, rejectController.signal);
+  await rejectStarted.promise;
+  rejectController.abort(new Error('metadata reject cancelled'));
+  rejectResume.resolve();
+  await expect(pendingReject).rejects.toThrow('metadata reject cancelled');
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(contractSpy).not.toHaveBeenCalled();
+  expect(cache.get(vaultCacheKey)).toBeUndefined();
+
+  // Case 3: getVaultMetrics also forwards signal through real vault metadata lookup
+  transport.mockReset();
+  const metricsController = new AbortController();
+  const metricsStarted = deferred();
+  const metricsResume = deferred();
+  transport.mockImplementation(async () => {
+    metricsStarted.resolve();
+    await metricsResume.promise;
+    return vaultPayload;
+  });
+
+  const pendingMetrics = getVaultMetrics(
+    address,
+    realProvider,
+    SupportedDex.Velodrome,
+    [1, 7],
+    metricsController.signal,
+  );
+  await metricsStarted.promise;
+  metricsController.abort(new Error('metrics metadata cancelled'));
+  metricsResume.resolve();
+  await expect(pendingMetrics).rejects.toThrow('metrics metadata cancelled');
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(contractSpy).not.toHaveBeenCalled();
+  expect(cache.get(vaultCacheKey)).toBeUndefined();
+
+  // Subsequent non-aborted read populates the 6-hour metadata cache and reads fee APRs normally
+  transport.mockReset();
+  transport
+    .mockResolvedValueOnce(vaultPayload)
+    .mockResolvedValueOnce({ ichiVault: feeData, _meta: { block: { timestamp } } });
+  const recovered = await getFeeAprs(address, realProvider, SupportedDex.Velodrome);
+  expect(recovered).toEqual({ ...feeData, sourceTimestamp: timestamp });
+  expect(cache.get(vaultCacheKey)).toBeDefined();
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
+test('event validator rejects pre-window, post-snapshot, and future event timestamps', async () => {
+  const windowStart = timestamp - 100;
+  const filter = { vaultRebalances: { vault: address, createdAtTimestamp_gt: String(windowStart) } };
+
+  // Pre-window: equal to createdAtTimestamp_gt boundary
+  transport.mockResolvedValueOnce(page([row(1, windowStart)]));
+  await expect(readIndexedEventPage('fixture:primary', filter)).rejects.toThrow('Invalid event row: vaultRebalances');
+
+  // Pre-window: strictly older than createdAtTimestamp_gt
+  transport.mockResolvedValueOnce(page([row(1, windowStart - 50)]));
+  await expect(readIndexedEventPage('fixture:primary', filter)).rejects.toThrow('Invalid event row: vaultRebalances');
+
+  // Post-snapshot: newer than _meta.block.timestamp
+  transport.mockResolvedValueOnce(page([row(1, timestamp + 1)], 'fixture', hash, timestamp));
+  await expect(readIndexedEventPage('fixture:primary', filter)).rejects.toThrow('Invalid event row: vaultRebalances');
+
+  // Exact snapshot head timestamp is accepted
+  transport.mockResolvedValueOnce(page([row(1, timestamp)], 'fixture', hash, timestamp));
+  const atBoundary = await readIndexedEventPage('fixture:primary', filter);
+  expect(atBoundary.rows.vaultRebalances).toHaveLength(1);
+
+  // Future timestamp on an undated legacy single page (no _meta) is rejected
+  const futureSeconds = Math.floor(Date.now() / 1000) + 120;
+  transport.mockResolvedValueOnce({ vaultRebalances: [row(1, futureSeconds)] });
+  await expect(readIndexedEventPage('fixture:primary', filter)).rejects.toThrow('Invalid event row: vaultRebalances');
+
+  // End-to-end: out-of-window / future rows on primary fall back to valid in-window rows and do not enter cache
+  jest.spyOn(Date, 'now').mockReturnValue(timestamp * 1000);
+  const validRow = row(2, timestamp - 30);
+  const badTimestamps = [timestamp - 86400, timestamp - 90000, timestamp + 60];
+  await badTimestamps.reduce(async (previous, badTs) => {
+    await previous;
+    cache.flushAll();
+    transport.mockReset();
+    transport.mockImplementation(async ({ url }: { url: string }) =>
+      url === 'fixture:primary'
+        ? page([row(1, badTs)], 'fixture', hash, timestamp)
+        : page([validRow], 'fixture', hash, timestamp),
+    );
+    const snapshot = await _getRebalances(address, SupportedChainId.ink, SupportedDex.Velodrome, 1, true);
+    expect(snapshot.rows).toHaveLength(1);
+    expect(snapshot.rows[0].createdAtTimestamp).toBe(String(timestamp - 30));
+    expect(transport).toHaveBeenCalledTimes(2);
+  }, Promise.resolve());
+});
+
+test('getFeeAprs converts validated numeric strings into finite JS numbers', async () => {
+  mockMetricsDependencies();
+  transport.mockResolvedValueOnce({
+    ichiVault: {
+      feeApr_1d: '0',
+      feeApr_3d: ' 2.5 ',
+      feeApr_7d: '-1.25',
+      feeApr_30d: null,
+    },
+    _meta: { block: { timestamp } },
+  });
+
+  const parsed = await getFeeAprs(address, provider, SupportedDex.Velodrome);
+  expect(parsed).toEqual({
+    sourceTimestamp: timestamp,
+    feeApr_1d: 0,
+    feeApr_3d: 2.5,
+    feeApr_7d: -1.25,
+    feeApr_30d: null,
+  });
+  expect(typeof parsed?.feeApr_1d).toBe('number');
+  expect(typeof parsed?.feeApr_3d).toBe('number');
+  expect(typeof parsed?.feeApr_7d).toBe('number');
+  expect(parsed?.feeApr_30d).toBeNull();
+
+  // Whitespace-only or non-finite numeric strings still reject and stay uncached
+  const invalidValues = ['', '   ', 'NaN', 'Infinity', '-Infinity'];
+  await invalidValues.reduce(async (previous, badValue) => {
+    await previous;
+    cache.flushAll();
+    transport.mockReset();
+    transport.mockResolvedValue({
+      ichiVault: { ...feeData, feeApr_1d: badValue },
+      _meta: { block: { timestamp } },
+    });
+    expect(await getFeeAprs(address, provider, SupportedDex.Velodrome)).toBeNull();
+  }, Promise.resolve());
+});
