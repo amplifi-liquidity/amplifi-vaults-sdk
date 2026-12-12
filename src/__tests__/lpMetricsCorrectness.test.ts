@@ -2,6 +2,7 @@
 import { JsonRpcProvider } from 'ethers';
 import { SupportedChainId, SupportedDex } from '../types';
 import { getLpApr, getLpPriceChange } from '../functions/calculateApr';
+import { getAverageDtr } from '../functions/calculateDtr';
 import { getVaultMetrics } from '../functions/vaultMetrics';
 import * as priceFromPool from '../functions/priceFromPool';
 import * as vaultEvents from '../functions/_vaultEvents';
@@ -20,6 +21,20 @@ const cachedVault = {
   decimals1: 18,
   totalSupply: (4n * ONE).toString(),
 };
+const initialTime = Date.parse('2026-10-06T08:00:00.000Z');
+const day = 86400;
+const event = (age: number, price = 1) => ({
+  vault: cachedVault.id,
+  totalAmount0: String(BigInt(price - 1) * ONE),
+  totalAmount1: ONE.toString(),
+  totalAmount0BeforeEvent: '0',
+  totalAmount1BeforeEvent: '0',
+  feeAmount0: ONE.toString(),
+  feeAmount1: '0',
+  sqrtPrice: (2n ** 96n).toString(),
+  totalSupply: ONE.toString(),
+  createdAtTimestamp: String(initialTime / 1000 - age * day),
+});
 
 jest.mock('../functions/vault', () => ({
   validateVaultData: jest.fn(async (_address: string, provider: JsonRpcProvider) => ({
@@ -30,12 +45,9 @@ jest.mock('../functions/vault', () => ({
 jest.mock('../functions/_totalBalances', () => ({ getTokenDecimals: jest.fn(async () => 18) }));
 jest.mock('../functions/priceFromPool', () => ({ getCurrLpPrice: jest.fn(), getSqrtPriceFromPool: jest.fn() }));
 jest.mock('../functions/_vaultEvents', () => ({
-  _getAllVaultEvents: jest.fn(async () => []),
-  getVaultStateAt: jest.fn(),
-  readMetricEvents: jest.fn(async () => ({
-    rows: { vaultRebalances: [], vaultCollectFees: [], vaultDeposits: [], vaultWithdraws: [] },
-    sourceTimestamp: null,
-  })),
+  _getAllVaultEvents: jest.fn(async () => [event(10)]),
+  getVaultStateAt: jest.requireActual('../functions/_vaultEvents').getVaultStateAt,
+  readMetricEvents: jest.fn(),
   _getRebalances: jest.fn(async () => []),
   _getFeesCollectedEvents: jest.fn(async () => []),
   _getDeposits: jest.fn(async () => []),
@@ -44,7 +56,6 @@ jest.mock('../functions/_vaultEvents', () => ({
 jest.mock('../contracts', () => ({ getIchiVaultContract: jest.fn() }));
 jest.mock('../utils/getGraphUrls', () => ({ getGraphUrls: jest.fn() }));
 
-const initialTime = Date.parse('2026-10-06T08:00:00.000Z');
 let now: number;
 const provider = (chain: number) =>
   ({
@@ -56,14 +67,11 @@ beforeEach(() => {
   cache.flushAll();
   now = initialTime;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
-  // Historical LP price of exactly 1 (one token0 of TVL per LP token), observed 10 days ago.
-  (vaultEvents.getVaultStateAt as jest.Mock).mockImplementation(() => ({
-    totalAmount0: ONE.toString(),
-    totalAmount1: '0',
-    sqrtPrice: (2n ** 96n).toString(),
-    totalSupply: ONE.toString(),
-    createdAtTimestamp: String((initialTime - 10 * 24 * 60 * 60 * 1000) / 1000),
-  }));
+  // Historical LP price of exactly 1, observed 10 days ago.
+  (vaultEvents.readMetricEvents as jest.Mock).mockResolvedValue({
+    rows: { vaultRebalances: [], vaultCollectFees: [], vaultDeposits: [event(10)], vaultWithdraws: [] },
+    sourceTimestamp: null,
+  });
   currLpPrice.mockReset();
 });
 afterEach(() => {
@@ -108,7 +116,7 @@ helpers.forEach(({ name, read }) => {
   });
 });
 
-test('getVaultMetrics prices the LP with live totalSupply, not the cached vault-info supply', async () => {
+function mockLivePrice() {
   const totalSupply = jest.fn(async () => ONE);
   (contracts.getIchiVaultContract as jest.Mock).mockReturnValue({
     getTotalAmounts: async () => ({ total0: 2n * ONE, total1: 0n }),
@@ -116,6 +124,11 @@ test('getVaultMetrics prices the LP with live totalSupply, not the cached vault-
     totalSupply,
   });
   (priceFromPool.getSqrtPriceFromPool as jest.Mock).mockResolvedValue(2n ** 96n);
+  return totalSupply;
+}
+
+test('getVaultMetrics prices the LP with live totalSupply, not the cached vault-info supply', async () => {
+  const totalSupply = mockLivePrice();
 
   const [metrics] = await getVaultMetrics(cachedVault.id, provider(SupportedChainId.ink), SupportedDex.Reservoir, [7]);
 
@@ -123,4 +136,112 @@ test('getVaultMetrics prices the LP with live totalSupply, not the cached vault-
   // Live LP price is 2 (TVL 2 / supply 1) against a historical price of 1: +100%.
   // The stale cached supply of 4 would have produced 0.5, i.e. -50%.
   expect(metrics?.lpPriceChange).toBeCloseTo(100);
+});
+
+test('public lookup keeps the first eligible unsorted row and stops reading there', () => {
+  const exact = event(3);
+  const later = event(8);
+  const read = jest.fn(() => event(8).createdAtTimestamp);
+  Object.defineProperty(later, 'createdAtTimestamp', { get: read });
+  const invalid = { ...event(1), createdAtTimestamp: 'invalid' };
+  const missing = { ...event(1), createdAtTimestamp: undefined } as unknown as typeof exact;
+  const sparse = new Array<typeof exact>(2);
+  sparse[1] = exact;
+  expect(vaultEvents.getVaultStateAt(sparse, 3)).toBe(exact);
+  expect(vaultEvents.getVaultStateAt([event(1), missing, invalid, exact, later], 3)).toBe(exact);
+  expect(read).not.toHaveBeenCalled();
+  expect(vaultEvents.getVaultStateAt([event(8), exact], 3)?.createdAtTimestamp).toBe(event(8).createdAtTimestamp);
+  expect(vaultEvents.getVaultStateAt([exact], NaN)).toBeNull();
+  expect(vaultEvents.getVaultStateAt([], 1)).toBeNull();
+});
+
+test('metrics skip the full history when all events predate the longest window', async () => {
+  mockLivePrice();
+  let reads = 0;
+  const history = Array.from({ length: 4096 }, (_, i) => {
+    const row = event(31, i + 1);
+    return Object.freeze({
+      ...row,
+      get createdAtTimestamp() {
+        reads += 1;
+        return row.createdAtTimestamp;
+      },
+    });
+  });
+  (vaultEvents.readMetricEvents as jest.Mock).mockResolvedValue({
+    // Equal timestamps across and within collections must select the first deposit.
+    rows: { vaultRebalances: [event(31, 3)], vaultDeposits: Object.freeze(history), vaultWithdraws: [event(31, 2)] },
+    sourceTimestamp: null,
+  });
+  const metrics = await getVaultMetrics(
+    cachedVault.id,
+    provider(SupportedChainId.ink),
+    SupportedDex.Reservoir,
+    [1, 3, 7, 30],
+  );
+  expect(metrics.map((m) => m?.lpPriceChange)).toEqual([100, 100, 100, 100]);
+  expect(reads).toBeLessThan(history.length);
+});
+
+test('frozen event windows match stable sorting and filtering across ties, cutoffs and repeated intervals', async () => {
+  mockLivePrice();
+  let seed = 12345678;
+  const random = (n: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % n;
+  };
+  const timestamp = (e: ReturnType<typeof event>) => Number(e.createdAtTimestamp);
+  const history = () =>
+    Object.freeze(
+      Array.from({ length: random(15) }, () =>
+        Object.freeze(event([1, 1.25, 3, 7, 30, 31][random(6)], 1 + random(10))),
+      ).sort((a, b) => timestamp(a) - timestamp(b)),
+    );
+  const sourceTimestamp = now / 1000;
+  const intervals = [
+    [1, 3, 7, 30],
+    [7, 1, 1.25, 7, 30, 3],
+    [0, -1, 30, 60],
+    [NaN, 3, Infinity],
+  ];
+  for (let trial = 0; trial < 32; trial += 1) {
+    const [vaultDeposits, vaultWithdraws, vaultRebalances, vaultCollectFees] = [
+      history(),
+      history(),
+      history(),
+      history(),
+    ];
+    const rows = Object.freeze({ vaultDeposits, vaultWithdraws, vaultRebalances, vaultCollectFees });
+    (vaultEvents.readMetricEvents as jest.Mock).mockResolvedValue({ rows, sourceTimestamp });
+    const days = intervals[trial % intervals.length];
+    const ordered = Object.values(rows)
+      .flat()
+      .sort((a, b) => timestamp(b) - timestamp(a));
+    const recent = ordered.filter((e) => timestamp(e) > sourceTimestamp - Math.max(...days) * day);
+    const dtrs = [
+      { atTimestamp: String(sourceTimestamp), percent: 100 },
+      ...recent.map((e) => {
+        const amount0 = Number(BigInt(e.totalAmount0) / ONE);
+        return { atTimestamp: e.createdAtTimestamp, percent: (amount0 / (amount0 + 1)) * 100 };
+      }),
+    ];
+    const expected = days.map((d) => {
+      const cutoff = sourceTimestamp - d * day;
+      const state = ordered.find((e) => timestamp(e) <= cutoff);
+      const price = state && Number(BigInt(state.totalAmount0) / ONE) + 1;
+      const age = state && (sourceTimestamp - timestamp(state)) / day;
+      const fees = [...vaultRebalances, ...vaultCollectFees].filter((e) => timestamp(e) > cutoff).length;
+      return {
+        timeInterval: d,
+        sourceTimestamp,
+        lpPriceChange: price ? ((2 - price) / price) * 100 : null,
+        lpApr: price && age ? ((2 - price) / ((price * age) / 365)) * 100 : null,
+        avgDtr: getAverageDtr(dtrs.filter((e) => Number(e.atTimestamp) >= cutoff)),
+        feeApr: d !== 0 ? (((fees / d) * 365) / 2) * 100 : 0,
+      };
+    });
+    // eslint-disable-next-line no-await-in-loop
+    const actual = await getVaultMetrics(cachedVault.id, provider(SupportedChainId.ink), SupportedDex.Reservoir, days);
+    expect(actual).toEqual(expected);
+  }
 });

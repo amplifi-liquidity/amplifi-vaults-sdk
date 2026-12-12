@@ -1,6 +1,6 @@
 /* eslint-disable import/prefer-default-export */
 import { JsonRpcProvider } from 'ethers';
-import { DepositTokenRatio, SupportedDex, TotalAmounts, VaultMetrics, ichiVaultDecimals } from '../types';
+import { DepositTokenRatio, SupportedDex, TotalAmounts, VaultMetrics, VaultState, ichiVaultDecimals } from '../types';
 // eslint-disable-next-line import/no-cycle
 import { validateVaultData } from './vault';
 import { getTokenDecimals } from './_totalBalances';
@@ -11,8 +11,41 @@ import { getIchiVaultContract } from '../contracts';
 import formatBigInt from '../utils/formatBigInt';
 import { getAverageDtr, getDtrAtFeeCollectionEvent, getDtrAtTransactionEvent } from './calculateDtr';
 import { getTotalFeesAmountInBaseTokens } from './calculateFees';
-import { getLpPriceAt } from './calculateApr';
+import getLpPriceFromState from '../utils/getLpPriceFromState';
 import { readMetricEvents } from './_vaultEvents';
+
+// readMetricEvents validates timestamps and sorts each collection oldest first before caching.
+// Find the first matching timestamp for a monotone predicate, or rows.length if none match.
+function firstIndex(rows: readonly VaultState[], matches: (timeMs: number) => boolean): number {
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (matches(Number(rows[mid].createdAtTimestamp) * 1000)) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
+function eventsAfter<T extends VaultState>(rows: readonly T[], cutoff: number): T[] {
+  return rows.slice(firstIndex(rows, (time) => time > cutoff));
+}
+
+function latestStateAt(collections: readonly (readonly VaultState[])[], cutoff: number): VaultState | null {
+  let state: VaultState | null = null;
+  let latest = -Infinity;
+  collections.forEach((rows) => {
+    const end = firstIndex(rows, (time) => time > cutoff);
+    if (end === 0) return;
+    const time = Number(rows[end - 1].createdAtTimestamp) * 1000;
+    // Match the old stable descending sort: keep the first collection and the first row in a tie.
+    if (time <= cutoff && time > latest) {
+      latest = time;
+      state = rows[firstIndex(rows, (t) => t >= time)];
+    }
+  });
+  return state;
+}
 
 export async function getVaultMetrics(
   vaultAddress: string,
@@ -101,28 +134,24 @@ export async function getVaultMetrics(
     vaultWithdraws: withdraws,
   } = rows;
 
-  const vaultEvents = [...deposits, ...withdraws, ...rebalances, ...collectedFees].sort(
-    (a, b) => Number(b.createdAtTimestamp) - Number(a.createdAtTimestamp), // recent events first
+  const collections = [deposits, withdraws, rebalances, collectedFees];
+  // Use one time for every cutoff and the LP age, even if calculation spans a clock tick.
+  const now = Date.now();
+  const oldest = now - daysToMilliseconds(maxTimeInterval);
+  const arrRebalances = eventsAfter(rebalances, oldest).map((e) =>
+    getDtrAtFeeCollectionEvent(e, isInv, decimals0, decimals1),
   );
-
-  const arrRebalances = rebalances
-    .slice()
-    .filter((r) => Number(r.createdAtTimestamp) * 1000 > Date.now() - daysToMilliseconds(maxTimeInterval))
-    .map((e) => getDtrAtFeeCollectionEvent(e, isInv, decimals0, decimals1));
-  const arrOtherFees = collectedFees
-    .slice()
-    .filter((r) => Number(r.createdAtTimestamp) * 1000 > Date.now() - daysToMilliseconds(maxTimeInterval))
-    .map((e) => getDtrAtFeeCollectionEvent(e, isInv, decimals0, decimals1));
-  const arrDeposits = deposits
-    .slice()
-    .filter((r) => Number(r.createdAtTimestamp) * 1000 > Date.now() - daysToMilliseconds(maxTimeInterval))
-    .map((e) => getDtrAtTransactionEvent(e, isInv, decimals0, decimals1));
-  const arrWithdraws = withdraws
-    .slice()
-    .filter((r) => Number(r.createdAtTimestamp) * 1000 > Date.now() - daysToMilliseconds(maxTimeInterval))
-    .map((e) => getDtrAtTransactionEvent(e, isInv, decimals0, decimals1));
+  const arrOtherFees = eventsAfter(collectedFees, oldest).map((e) =>
+    getDtrAtFeeCollectionEvent(e, isInv, decimals0, decimals1),
+  );
+  const arrDeposits = eventsAfter(deposits, oldest).map((e) =>
+    getDtrAtTransactionEvent(e, isInv, decimals0, decimals1),
+  );
+  const arrWithdraws = eventsAfter(withdraws, oldest).map((e) =>
+    getDtrAtTransactionEvent(e, isInv, decimals0, decimals1),
+  );
   const currentDtr = {
-    atTimestamp: Math.floor(Date.now() / 1000).toString(),
+    atTimestamp: Math.floor(now / 1000).toString(),
     percent: currentDtrPercent,
   } as DepositTokenRatio;
 
@@ -133,7 +162,8 @@ export async function getVaultMetrics(
   const result = [] as VaultMetrics[];
 
   arrDays.forEach((d) => {
-    const objLpPrice = getLpPriceAt(vaultEvents, d, isInv, decimals0, decimals1);
+    const cutoff = now - daysToMilliseconds(d);
+    const objLpPrice = getLpPriceFromState(latestStateAt(collections, cutoff), isInv, decimals0, decimals1, now);
     const prevLpPrice = objLpPrice?.priceChange;
     const priceChange = !prevLpPrice || prevLpPrice === 0 ? null : ((currLpPrice - prevLpPrice) / prevLpPrice) * 100;
 
@@ -141,17 +171,11 @@ export async function getVaultMetrics(
       ? null
       : ((currLpPrice - prevLpPrice) / ((prevLpPrice * objLpPrice.timeInterval) / 365)) * 100;
 
-    const dtrsForTimeInterval = allDtrs.filter(
-      (elem) => Number(elem.atTimestamp) * 1000 >= Date.now() - daysToMilliseconds(d),
-    );
+    const dtrsForTimeInterval = allDtrs.filter((elem) => Number(elem.atTimestamp) * 1000 >= cutoff);
     const averageDtr = getAverageDtr(dtrsForTimeInterval);
 
-    const filteredRebalances = rebalances
-      .slice()
-      .filter((r) => Number(r.createdAtTimestamp) * 1000 > Date.now() - daysToMilliseconds(d));
-    const filteredFees = collectedFees
-      .slice()
-      .filter((r) => Number(r.createdAtTimestamp) * 1000 > Date.now() - daysToMilliseconds(d));
+    const filteredRebalances = eventsAfter(rebalances, cutoff);
+    const filteredFees = eventsAfter(collectedFees, cutoff);
     const totalFeesAmount =
       getTotalFeesAmountInBaseTokens(filteredRebalances, decimals0, decimals1, isInv) +
       getTotalFeesAmountInBaseTokens(filteredFees, decimals0, decimals1, isInv);

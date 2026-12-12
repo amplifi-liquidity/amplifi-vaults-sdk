@@ -489,15 +489,7 @@ export async function _getAllVaultEvents(
 }
 
 export function getVaultStateAt(vaultEvents: VaultState[], daysAgo: number): VaultState | null {
-  if (vaultEvents.length === 0) {
-    return null;
-  }
-  const eventsBefore = vaultEvents.filter(
-    (e) => Number(e.createdAtTimestamp) * 1000 <= Date.now() - daysToMilliseconds(daysAgo),
-  );
-  if (eventsBefore.length > 0) {
-    return eventsBefore[0];
-  } else {
-    return null;
-  }
+  // Public callers may supply unsorted or sparse arrays. Keep the first match in input order.
+  const cutoff = Date.now() - daysToMilliseconds(daysAgo);
+  return vaultEvents.find((e) => e && Number(e.createdAtTimestamp) * 1000 <= cutoff) ?? null;
 }
