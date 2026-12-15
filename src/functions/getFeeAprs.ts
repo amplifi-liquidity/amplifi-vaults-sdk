@@ -43,7 +43,7 @@ export async function getFeeAprs(
   }
 
   const extended = dexConfig.supportsExtendedFeeAprs === true;
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex);
   const fields: FeeAprField[] = ['feeApr_1d', 'feeApr_3d', 'feeApr_7d', 'feeApr_30d'];
   if (extended) {
     fields.push('feeApr_60d', 'feeApr_90d');
@@ -85,7 +85,7 @@ export async function getFeeAprs(
     }
 
     if (signal) signal.throwIfAborted();
-    if (!feeAprData) {
+    if (!feeAprData && url !== 'none') {
       feeAprData = await readFeeSnapshot(url);
     }
 

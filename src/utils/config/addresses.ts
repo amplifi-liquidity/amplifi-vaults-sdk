@@ -368,48 +368,8 @@ export const addressConfig: Record<SupportedChainId, Config> = {
       isAlgebra: false,
     },
   },
-  [SupportedChainId.blast]: {
-    [SupportedDex.Fenix]: {
-      factoryAddress: '0xb42D5956cDe4386B65C087CfCD16910aB6114F15',
-      depositGuard: {
-        address: '0xd4493957338e3f66214c733883F789b99558758F',
-        version: 2,
-      },
-      vaultDeployerAddress: '0xaD7cf2b8ce5eB8b75dA393fc164C4F4502761379',
-      isAlgebra: true,
-      ammVersion: AMM_VERSIONS.ALGEBRA_INTEGRAL,
-    },
-    [SupportedDex.Thruster]: {
-      factoryAddress: '0x2145B1CCe3A13AF4fBB14131f1F480fc121EAD93',
-      depositGuard: {
-        address: '0x8346A803e1754f9d4c6935aee1fd864Ff15955F1',
-        version: 2,
-      },
-      vaultDeployerAddress: '0xaD7cf2b8ce5eB8b75dA393fc164C4F4502761379',
-      isAlgebra: false,
-    },
-    [SupportedDex.UniswapV3]: {
-      factoryAddress: '0x9FAb4bdD4E05f5C023CCC85D2071b49791D7418F',
-      depositGuard: {
-        address: '0xb62399d23d1c81f08eA445A42d7F15cC12090A71',
-        version: 2,
-      },
-      vaultDeployerAddress: '0xaD7cf2b8ce5eB8b75dA393fc164C4F4502761379',
-      isAlgebra: false,
-    },
-  },
-  [SupportedChainId.blast_sepolia_testnet]: {
-    [SupportedDex.Fenix]: {
-      factoryAddress: '0xA23A224add122F31EeD712E0C074CE0501b4CDC6',
-      depositGuard: {
-        address: '0x138361EA0f91CEcDe6A282089EdfEeB740076724',
-        version: 2,
-      },
-      vaultDeployerAddress: '0x4d999694f53614de3fd6748C0f5c7f0CdC16639b',
-      isAlgebra: true,
-      ammVersion: AMM_VERSIONS.ALGEBRA_INTEGRAL,
-    },
-  },
+  [SupportedChainId.blast]: {},
+  [SupportedChainId.blast_sepolia_testnet]: {},
   [SupportedChainId.botanix]: {
     [SupportedDex.Bitzy]: {
       factoryAddress: '0x53511764DE94CdA43CbBadFFCca3F29D2EFAB0F8',
@@ -1307,10 +1267,8 @@ export const MULTICALL_ADDRESSES: Partial<Record<SupportedChainId, string>> = {
   [SupportedChainId.base]: '0x091e99cb1C49331a94dD62755D168E941AbD0693',
   [SupportedChainId.linea]: '0xe573920139a208989d83C57ea48837C6285F2cd3',
   [SupportedChainId.berachain_bartio]: '0x932E1908461De58b0891E5022431dc995Cb95C5E',
-  [SupportedChainId.blast]: '0xdC7f370de7631cE9e2c2e1DCDA6B3B5744Cf4705',
   [SupportedChainId.taiko]: '0xaF0C5CBbCEfB685BF3200684d2aE19B8eA6186ca',
   [SupportedChainId.scroll]: '0xC1D2e074C38FdD5CA965000668420C80316F0915',
-  [SupportedChainId.blast_sepolia_testnet]: '0xEc27362204a1D02e9803d0eB4904e8df470b2B39',
   [SupportedChainId.x_layer_testnet]: '0x7B4553a35D3020064cB464a8D75a4735FfdA15Bd',
   [SupportedChainId.celo]: '0x633987602DE5C4F337e3DbF265303A1080324204',
   [SupportedChainId.kava]: '0x481BE66De423B6a0Df368b526713bA632EF23ADd',

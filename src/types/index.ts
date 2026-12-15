@@ -12,7 +12,9 @@ export enum SupportedChainId {
   base_sepolia = 84532,
   berachain = 80094,
   berachain_bartio = 80084,
+  /** @deprecated Blast retired. Kept for compatibility only. */
   blast = 81457,
+  /** @deprecated Blast retired. Kept for compatibility only. */
   blast_sepolia_testnet = 168587773,
   botanix = 3637,
   bsc = 56,

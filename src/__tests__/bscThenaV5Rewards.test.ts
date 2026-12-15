@@ -7,7 +7,6 @@ import { getGraphUrls } from '../utils/getGraphUrls';
 
 const chainId = SupportedChainId.bsc;
 const dex = SupportedDex.ThenaV5Rewards;
-const endpoint = 'https://api.studio.thegraph.com/query/88584/bsc-thena-v-1-2/version/latest';
 const originalApiKey = process.env.SUBGRAPH_API_KEY;
 
 beforeEach(() => {
@@ -26,7 +25,7 @@ describe('BSC ThenaV5Rewards', () => {
       depositGuardAddress: '0x60EbBF9CF5B2d003E4A669271463a279e4D96155',
       depositGuardVersion: 2,
       vaultDeployerAddress: '0x05cC3CA6E768a68A7f86b09e3ceE754437bd5f12',
-      graphUrl: endpoint,
+      graphUrl: 'none',
       publishedUrl:
         'https://gateway.thegraph.com/api/[api-key]/deployments/id/QmWsA7KFwjLrta49t6qbqguUsPCYmMCiEiYVBj1zyDmcUT',
       version: 2,
@@ -36,13 +35,13 @@ describe('BSC ThenaV5Rewards', () => {
     });
   });
 
-  it.each([undefined, 'test-api-key'])('resolves URLs with SUBGRAPH_API_KEY=%s', (apiKey) => {
-    if (apiKey) process.env.SUBGRAPH_API_KEY = apiKey;
+  it('requires a gateway key after Studio retired this deployment', () => {
+    expect(() => getGraphUrls(chainId, dex, true)).toThrow('Function not available');
+    process.env.SUBGRAPH_API_KEY = 'test-api-key';
     expect(getGraphUrls(chainId, dex, true)).toMatchObject({
-      url: endpoint,
-      publishedUrl: apiKey
-        ? 'https://gateway.thegraph.com/api/test-api-key/deployments/id/QmWsA7KFwjLrta49t6qbqguUsPCYmMCiEiYVBj1zyDmcUT'
-        : undefined,
+      url: 'none',
+      publishedUrl:
+        'https://gateway.thegraph.com/api/test-api-key/deployments/id/QmWsA7KFwjLrta49t6qbqguUsPCYmMCiEiYVBj1zyDmcUT',
       version: 2,
     });
   });

@@ -44,7 +44,7 @@ export async function getRewardInfo(
     return cachedData as RewardInfo;
   }
 
-  const { url, publishedUrl, isAmplifiHosted } = getGraphUrls(chainId, dex);
+  const { url, publishedUrl, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
 
   try {
     if (publishedUrl) {
@@ -80,7 +80,7 @@ export async function getAllRewardInfo(chainId: SupportedChainId, dex: Supported
     return cachedData as RewardInfo[];
   }
 
-  const { url, publishedUrl, isAmplifiHosted } = getGraphUrls(chainId, dex);
+  const { url, publishedUrl, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
 
   try {
     if (publishedUrl) {

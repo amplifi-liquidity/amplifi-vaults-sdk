@@ -7,21 +7,22 @@ export function getGraphUrls(
   dex: SupportedDex,
   isGraphRequired?: boolean,
 ): { url: string; publishedUrl: string | undefined; version: number; isAmplifiHosted: boolean } {
-  const dexConfig = graphUrls[chainId]![dex];
-  const url = dexConfig?.url;
-  const isAmplifiHosted = dexConfig?.isAmplifiHosted === true;
-  const version = dexConfig?.version ?? 1;
+  const dexConfig = graphUrls[chainId]?.[dex];
+
+  if (!dexConfig?.url) throw new Error(`Unsupported DEX ${dex} on chain ${chainId}`);
+  const { url, version = 1, isAmplifiHosted = false } = dexConfig;
 
   let publishedUrl: string | undefined;
-  if (isAmplifiHosted) {
-    const amplifiApiKey = process.env.AMPLIFI_SUBGRAPH_API_KEY;
-    publishedUrl = amplifiApiKey ? dexConfig?.publishedUrl : undefined;
-  } else {
-    const apikey = process.env.SUBGRAPH_API_KEY;
-    publishedUrl = apikey && dexConfig?.publishedUrl.replace('[api-key]', apikey);
+
+  if (dexConfig.publishedUrl !== 'none') {
+    const key = isAmplifiHosted ? process.env.AMPLIFI_SUBGRAPH_API_KEY : process.env.SUBGRAPH_API_KEY;
+
+    if (key) publishedUrl = isAmplifiHosted ? dexConfig.publishedUrl : dexConfig.publishedUrl.replace('[api-key]', key);
   }
 
-  if (!url) throw new Error(`Unsupported DEX ${dex} on chain ${chainId}`);
-  if (url === 'none' && isGraphRequired) throw new Error(`Function not available for DEX ${dex} on chain ${chainId}`);
+  if (url === 'none' && !publishedUrl && isGraphRequired) {
+    throw new Error(`Function not available for DEX ${dex} on chain ${chainId}`);
+  }
+
   return { url, publishedUrl, version, isAmplifiHosted };
 }
