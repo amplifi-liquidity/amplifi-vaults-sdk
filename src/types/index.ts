@@ -254,6 +254,8 @@ export type VaultApr = {
 };
 
 export type FeeAprData = {
+  /** Oldest indexed block timestamp (Unix seconds) of the subgraph windows used. */
+  sourceTimestamp?: number | null;
   feeApr_1d: number | null;
   feeApr_3d: number | null;
   feeApr_7d: number | null;
@@ -283,6 +285,8 @@ export type UserBalanceInVaultBN = {
 };
 
 export type VaultMetrics = {
+  /** Oldest indexed block timestamp (Unix seconds) of the subgraph windows used. */
+  sourceTimestamp?: number | null;
   timeInterval: number; // in days
   lpPriceChange: number | null;
   lpApr: number | null; // percent

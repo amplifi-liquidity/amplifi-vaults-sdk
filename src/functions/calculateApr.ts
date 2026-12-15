@@ -1,12 +1,10 @@
 import { JsonRpcProvider } from 'ethers';
-import { PriceChange, SupportedDex, VaultApr, VaultState, ichiVaultDecimals } from '../types';
+import { PriceChange, SupportedDex, VaultApr, VaultState } from '../types';
 // eslint-disable-next-line import/no-cycle
 import { validateVaultData } from './vault';
 import { getTokenDecimals } from './_totalBalances';
 import { getCurrLpPrice } from './priceFromPool';
-import { millisecondsToDays } from '../utils/timestamps';
-import getPrice from '../utils/getPrice';
-import formatBigInt from '../utils/formatBigInt';
+import getLpPriceFromState from '../utils/getLpPriceFromState';
 import { getGraphUrls } from '../utils/getGraphUrls';
 import { _getAllVaultEvents, getVaultStateAt } from './_vaultEvents';
 import cache, { TTL_30M } from '../utils/cache';
@@ -18,27 +16,13 @@ export function getLpPriceAt(
   token0decimals: number,
   token1decimals: number,
 ): PriceChange | null {
-  const e = getVaultStateAt(vaultEvents, daysAgo);
-  if (!e) {
-    return null;
-  } else {
-    const depositTokenDecimals = isVaultInverted ? token1decimals : token0decimals;
-    const scarceTokenDecimals = isVaultInverted ? token0decimals : token1decimals;
-
-    const { totalAmount0, totalAmount1, sqrtPrice } = e;
-    const formattedTotalAmount0 = formatBigInt(totalAmount0, token0decimals);
-    const formattedTotalAmount1 = formatBigInt(totalAmount1, token1decimals);
-    const price = getPrice(isVaultInverted, BigInt(sqrtPrice), depositTokenDecimals, scarceTokenDecimals, 15);
-    const tvl = !isVaultInverted
-      ? Number(formattedTotalAmount0) + Number(formattedTotalAmount1) * price
-      : Number(formattedTotalAmount1) + Number(formattedTotalAmount0) * price;
-    const totalSupply = Number(formatBigInt(e.totalSupply, ichiVaultDecimals));
-    const days = millisecondsToDays(Date.now() - Number(e.createdAtTimestamp) * 1000);
-    if (totalSupply === 0) {
-      return null;
-    }
-    return { timeInterval: days, priceChange: tvl / totalSupply };
-  }
+  return getLpPriceFromState(
+    getVaultStateAt(vaultEvents, daysAgo),
+    isVaultInverted,
+    token0decimals,
+    token1decimals,
+    Date.now(),
+  );
 }
 
 export async function getLpApr(

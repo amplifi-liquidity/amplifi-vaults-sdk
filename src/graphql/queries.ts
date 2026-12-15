@@ -432,7 +432,7 @@ export function getUserBalancesQuery(chainId: SupportedChainId, dex: SupportedDe
 }
 
 export const feeAprQuery = gql`
-  query ($vaultAddress: String!) {
+  query ($vaultAddress: ID!) {
     ichiVault(id: $vaultAddress) {
       feeApr_1d
       feeApr_3d
@@ -443,7 +443,7 @@ export const feeAprQuery = gql`
 `;
 
 export const extendedFeeAprQuery = gql`
-  query ($vaultAddress: String!) {
+  query ($vaultAddress: ID!) {
     ichiVault(id: $vaultAddress) {
       feeApr_1d
       feeApr_3d

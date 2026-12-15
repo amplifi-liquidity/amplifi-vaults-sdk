@@ -935,19 +935,24 @@ const feesInfo: FeesInfo[] = await getFeesCollectedInfo(
 | vaultAddress   | string | - | true |
 | jsonProvider      | [JsonRpcProvider](https://github.com/ethers-io/ethers.js/blob/f97b92bbb1bde22fcc44100af78d7f31602863ab/packages/providers/src.ts/json-rpc-provider.ts#L393) | - | true
 | dex   | SupportedDex | - | true
+| signal | AbortSignal | - | false |
 
-The getFeeAprs() function calculates and returns fee Annual Percentage Rates (APRs) for the specified vault over different standard time periods. It returns an object of type [FeeAprData](#feeaprdata) containing APR values for 1 day, 3 days, 7 days, and 30 days.
+`getFeeAprs()` returns [FeeAprData](#feeaprdata) from a V2 subgraph or `null` when fee data is unavailable. Individual APRs can also be `null`. Some deployments include 60- and 90-day APRs.
+
+`sourceTimestamp` is the indexed block time in Unix seconds from the same fee query. A cache hit retains that time. A missing or null timestamp means the source time is unknown. Pass a signal to cancel the subgraph request. Cancellation rejects the call.
 
 ```typescript
 import { getFeeAprs, SupportedDex } from '@amplifi-liquidity/amplifi-vaults-sdk';
+import type { JsonRpcProvider } from 'ethers';
 
-const provider = YOUR_PROVIDER; // JsonRpcProvider, BrowserProvider, etc.
-const signer = YOUR_SIGNER; // for write operations
-const vaultAddress = "0x3ac9...a5f132";
-const dex = SupportedDex.hSwap;
+declare const provider: JsonRpcProvider;
+declare const vaultAddress: string;
+const controller = new AbortController();
 
-const feeAprs = await getFeeAprs(vaultAddress, provider, dex);
-console.log(`1-day Fee APR: ${feeAprs.feeApr_1d}%`);
+const fees = await getFeeAprs(vaultAddress, provider, SupportedDex.hSwap, controller.signal);
+if (fees?.feeApr_1d != null) {
+  console.log(`1-day fee APR: ${fees.feeApr_1d}%`, fees.sourceTimestamp ?? 'unknown');
+}
 ```
 
 #### 21. `getAverageDepositTokenRatios()`
@@ -995,37 +1000,29 @@ const averageDtr: AverageDepositTokenRatio[] = await getAverageDepositTokenRatio
 | jsonProvider      | [JsonRpcProvider](https://github.com/ethers-io/ethers.js/blob/f97b92bbb1bde22fcc44100af78d7f31602863ab/packages/providers/src.ts/json-rpc-provider.ts#L393) | - | true
 | dex   | SupportedDex | - | true
 | timeIntervals   | number[] | [1, 7, 30] | false |
+| signal | AbortSignal | - | false |
 
 <br/>
 
 > **Note:** This function may take several seconds to execute as it processes historical data. It is best suited for report generation and batched backend processes rather than user-facing interfaces where immediate responses are expected.
 
-The getVaultMetrics() function returns an array of [VaultMetrics](#vaultmetrics) objects for the periods of time specified by the 'timeIntervals' parameter.
-If 'timeIntervals' is not specified, it returns [VaultMetrics](#vaultmetrics) objects for time periods of 1, 7, and 30 days.
+`getVaultMetrics()` returns one [VaultMetrics](#vaultmetrics) entry per requested interval, in order. Entries can be `null`. Pass `undefined` for `timeIntervals` to use the default windows with a cancellation signal.
+
+Each window shares the oldest indexed block time across its event pages. This `sourceTimestamp` is in Unix seconds and stays the same on cache hits. If any page lacks a valid timestamp, the source time is unknown. The timestamp covers indexed events only. Live RPC reads and the separately cached `getFeeAprs()` result can have different observation times.
 
 ```typescript
 import { getVaultMetrics, SupportedDex } from '@amplifi-liquidity/amplifi-vaults-sdk';
+import type { JsonRpcProvider } from 'ethers';
 
-const provider = YOUR_PROVIDER; // JsonRpcProvider, BrowserProvider, etc.
-const signer = YOUR_SIGNER; // for write operations
-const vaultAddress = "0x3ac9...a5f132";
+declare const provider: JsonRpcProvider;
+declare const vaultAddress: string;
 const dex = SupportedDex.UniswapV3;
-const days = [2, 5, 14, 60];
+const controller = new AbortController();
 
-const vaultMetrics: VaultMetrics[] = await getVaultMetrics(
-    vaultAddress,
-    provider,
-    dex
-)
-
-// - or -
-
-const vaultMetrics: VaultMetrics[] = await getVaultMetrics(
-    vaultAddress,
-    provider,
-    dex,
-    days
-)
+const windows = await getVaultMetrics(vaultAddress, provider, dex, [2, 5, 14, 60], controller.signal);
+for (const window of windows) {
+  if (window) console.log(window.timeInterval, window.feeApr, window.sourceTimestamp ?? 'unknown');
+}
 ```
 
 #### 23. `getIchiVaultInfo()`
@@ -1495,10 +1492,13 @@ type VaultApr  = {
 
 ```typescript
 export type FeeAprData = {
+  sourceTimestamp?: number | null; // indexed block time in Unix seconds
   feeApr_1d: number | null;
   feeApr_3d: number | null;
   feeApr_7d: number | null;
   feeApr_30d: number | null;
+  feeApr_60d?: number | null;
+  feeApr_90d?: number | null;
 };
 ```
 
@@ -1514,7 +1514,8 @@ type PriceChange  = {
 ### VaultMetrics
 
 ```typescript
-type VaultMetrics  = {
+export type VaultMetrics = {
+  sourceTimestamp?: number | null; // oldest indexed event page time in Unix seconds
   timeInterval: number; // in days
   lpPriceChange: number | null;
   lpApr: number | null; // percent
