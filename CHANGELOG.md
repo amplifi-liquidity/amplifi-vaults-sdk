@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0
+
+### Added
+
+- `FeeAprData.sourceTimestamp` and `VaultMetrics.sourceTimestamp`: the indexed block time (Unix seconds) the numbers come from. It is `null` when the subgraph can't date them, and cache hits keep the original value.
+- `AbortSignal` support on GraphQL requests, `getFeeAprs`, `getVaultMetrics` and vault event reads.
+
+### Changed
+
+- Vault event reads page by `id` and pin every page to the same subgraph deployment and block hash. Vaults with more than 1,000 events no longer drop events with tied timestamps, so their APRs can change.
+- A read that needs more than one page now throws `Unverifiable vault event continuation` if the subgraph doesn't return `_meta.deployment` and `_meta.block.hash`. Single-page reads still succeed, undated.
+- Fee queries type `$vaultAddress` as `ID!`, and malformed fee fields are rejected instead of read as 0.
+
 ## 1.0.31
 
 ### Fixed
