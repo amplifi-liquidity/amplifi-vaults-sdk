@@ -10,14 +10,20 @@ const hosts = new Set([
   'elated-tan-skat-graph.skalenodes.com:8000',
 ]);
 
-// #24: these failures don't establish retirement. Keep them visible, and fail on a changed response.
+// #24: warn only for the exact endpoint and symptom. A replacement deployment starts with no exception.
 const knownFailures = new Map([
-  ['10242/Thirdfy', 'HTTP 403'],
-  ['10243/Thirdfy', 'HTTP 403'],
-  ['8811/hSwap', 'DNS'],
-  ['8110/hSwap', 'DNS'],
-  ['2222/Kinetix', 'HTTP 503'],
-  ['2046399126/SushiSwap', 'timeout'],
+  ['https://subgraph.arthera.net/subgraphs/name/ichifarm/thirdfy', 'HTTP 403'],
+  ['https://subgraph-test.arthera.net/subgraphs/name/ichifarm/thirdfy', 'HTTP 403'],
+  [
+    'https://api.haven1.0xgraph.xyz/api/public/4ba4443d-fa4a-4ec0-be0d-ba1a189c2277/subgraphs/haven1-v2-ichi-hswap/v0.0.1/gn',
+    'DNS',
+  ],
+  [
+    'https://api.haven1.0xgraph.xyz/api/public/4ba4443d-fa4a-4ec0-be0d-ba1a189c2277/subgraphs/ichi-staging-v2/v0.0.1/gn',
+    'DNS',
+  ],
+  ['https://the-graph.kava.io/subgraphs/name/ichi-org/kava-v1-kinetix', 'HTTP 503'],
+  ['https://elated-tan-skat-graph.skalenodes.com:8000/subgraphs/name/ichi-org/skale-europa-v1-sushiswap', 'timeout'],
 ]);
 
 async function check(url, fetchImpl) {
@@ -69,7 +75,7 @@ export async function probe(config, fetchImpl = fetch) {
 
   for (const { url, label } of endpoints.values()) {
     const failure = await check(url, fetchImpl);
-    results.push({ label, failure, warning: !!failure && knownFailures.get(label) === failure });
+    results.push({ label, failure, warning: !!failure && knownFailures.get(url.href) === failure });
   }
 
   return results;

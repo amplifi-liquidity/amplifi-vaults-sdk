@@ -58,6 +58,18 @@ test('warnings are limited to known symptoms, including on hosts that later retu
   }
 });
 
+test('a replacement path cannot inherit the same chain and DEX warning', async () => {
+  const replacement = 'https://the-graph.kava.io/subgraphs/name/ichi-org/kava-v2-kinetix';
+
+  const [changed] = await probe(
+    { 2222: { Kinetix: { url: replacement, publishedUrl: 'none' } } },
+    async () => new Response(null, { status: 503 }),
+  );
+
+  assert.equal(changed.failure, 'HTTP 503');
+  assert.equal(changed.warning, false);
+});
+
 test('unexpected hosts and credential-bearing URLs fail without a request', async () => {
   let calls = 0;
 
