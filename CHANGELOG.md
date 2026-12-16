@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+### Fixed
+
+- `getVaultMetrics` reads only post-event balances for deposits and withdrawals. 1.1.0's strict row checks rejected the negative `totalAmount{0,1}BeforeEvent` values some HyperEVM Nest vaults return, so those vaults got no metrics. Metric values don't change. `_getDeposits`, `_getWithdraws` and `readMetricEvents` still validate every field.
+
 ## 1.1.0
 
 ### Added
