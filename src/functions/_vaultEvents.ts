@@ -17,6 +17,7 @@ import {
   EventPagePin,
   IndexedEventPage,
   IndexedEventRow,
+  TransferProjection,
   VaultEventField,
   oldestSourceTimestamp,
   readIndexedEventPage,
@@ -162,6 +163,11 @@ export interface MetricEventsRows {
   vaultWithdraws: VaultTransactionEvent[];
 }
 
+type MetricStateRows = Omit<MetricEventsRows, 'vaultDeposits' | 'vaultWithdraws'> & {
+  vaultDeposits: VaultState[];
+  vaultWithdraws: VaultState[];
+};
+
 export interface EventBundleSnapshot<TRows = Record<string, VaultState[]>> {
   rows: TRows;
   sourceTimestamp: number | null;
@@ -194,6 +200,7 @@ async function readEventBundle<TRows = Record<string, VaultState[]>>(
   signal: AbortSignal | undefined,
   fields: VaultEventField[],
   label: string,
+  transfers: TransferProjection = 'full',
 ): Promise<EventBundleSnapshot<TRows>> {
   if (signal) signal.throwIfAborted();
   const cached = cache.get<EventBundleSnapshot<TRows>>(key);
@@ -218,7 +225,7 @@ async function readEventBundle<TRows = Record<string, VaultState[]>>(
       const [endpoint, hosted] = endpoints[i];
       if (endpoint) {
         try {
-          page = await readIndexedEventPage(endpoint, filters, hosted, signal, pin);
+          page = await readIndexedEventPage(endpoint, filters, hosted, signal, pin, transfers);
           break;
         } catch {
           if (signal) signal.throwIfAborted();
@@ -286,16 +293,41 @@ async function readEventPages<T extends VaultState>(
     : (snapshot.rows[field] as T[]);
 }
 
+function metricFields(chainId: SupportedChainId, dex: SupportedDex): VaultEventField[] {
+  const fields: VaultEventField[] = ['vaultRebalances', 'vaultDeposits', 'vaultWithdraws'];
+  if (graphUrls[chainId]?.[dex]?.supportsCollectFees) {
+    fields.push('vaultCollectFees');
+  }
+  return fields;
+}
+
+// Only getVaultMetrics uses post-transfer state. Keep this projection out of the
+// public barrel and separate from the full event cache used by readMetricEvents.
+export default function readMetricStates(
+  vaultAddress: string,
+  chainId: SupportedChainId,
+  dex: SupportedDex,
+  signal?: AbortSignal,
+): Promise<EventBundleSnapshot<MetricStateRows>> {
+  return readEventBundle<MetricStateRows>(
+    `metric-states-${chainId}-${dex}-${vaultAddress}`,
+    vaultAddress,
+    chainId,
+    dex,
+    undefined,
+    signal,
+    metricFields(chainId, dex),
+    'events',
+    'post-state',
+  );
+}
+
 export function readMetricEvents(
   vaultAddress: string,
   chainId: SupportedChainId,
   dex: SupportedDex,
   signal?: AbortSignal,
 ): Promise<EventBundleSnapshot<MetricEventsRows>> {
-  const fields: VaultEventField[] = ['vaultRebalances', 'vaultDeposits', 'vaultWithdraws'];
-  if (graphUrls[chainId]?.[dex]?.supportsCollectFees) {
-    fields.push('vaultCollectFees');
-  }
   return readEventBundle<MetricEventsRows>(
     `metric-events-${chainId}-${dex}-${vaultAddress}`,
     vaultAddress,
@@ -303,7 +335,7 @@ export function readMetricEvents(
     dex,
     undefined,
     signal,
-    fields,
+    metricFields(chainId, dex),
     'events',
   );
 }

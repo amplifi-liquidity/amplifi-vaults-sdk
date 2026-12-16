@@ -5,7 +5,7 @@ import { getLpApr, getLpPriceChange } from '../functions/calculateApr';
 import { getAverageDtr } from '../functions/calculateDtr';
 import { getVaultMetrics } from '../functions/vaultMetrics';
 import * as priceFromPool from '../functions/priceFromPool';
-import * as vaultEvents from '../functions/_vaultEvents';
+import readMetricStates, * as vaultEvents from '../functions/_vaultEvents';
 import * as contracts from '../contracts';
 import cache from '../utils/cache';
 
@@ -45,9 +45,10 @@ jest.mock('../functions/vault', () => ({
 jest.mock('../functions/_totalBalances', () => ({ getTokenDecimals: jest.fn(async () => 18) }));
 jest.mock('../functions/priceFromPool', () => ({ getCurrLpPrice: jest.fn(), getSqrtPriceFromPool: jest.fn() }));
 jest.mock('../functions/_vaultEvents', () => ({
+  __esModule: true,
+  default: jest.fn(),
   _getAllVaultEvents: jest.fn(async () => [event(10)]),
   getVaultStateAt: jest.requireActual('../functions/_vaultEvents').getVaultStateAt,
-  readMetricEvents: jest.fn(),
   _getRebalances: jest.fn(async () => []),
   _getFeesCollectedEvents: jest.fn(async () => []),
   _getDeposits: jest.fn(async () => []),
@@ -68,7 +69,7 @@ beforeEach(() => {
   now = initialTime;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   // Historical LP price of exactly 1, observed 10 days ago.
-  (vaultEvents.readMetricEvents as jest.Mock).mockResolvedValue({
+  (readMetricStates as jest.Mock).mockResolvedValue({
     rows: { vaultRebalances: [], vaultCollectFees: [], vaultDeposits: [event(10)], vaultWithdraws: [] },
     sourceTimestamp: null,
   });
@@ -168,7 +169,7 @@ test('metrics skip the full history when all events predate the longest window',
       },
     });
   });
-  (vaultEvents.readMetricEvents as jest.Mock).mockResolvedValue({
+  (readMetricStates as jest.Mock).mockResolvedValue({
     // Equal timestamps across and within collections must select the first deposit.
     rows: { vaultRebalances: [event(31, 3)], vaultDeposits: Object.freeze(history), vaultWithdraws: [event(31, 2)] },
     sourceTimestamp: null,
@@ -212,7 +213,7 @@ test('frozen event windows match stable sorting and filtering across ties, cutof
       history(),
     ];
     const rows = Object.freeze({ vaultDeposits, vaultWithdraws, vaultRebalances, vaultCollectFees });
-    (vaultEvents.readMetricEvents as jest.Mock).mockResolvedValue({ rows, sourceTimestamp });
+    (readMetricStates as jest.Mock).mockResolvedValue({ rows, sourceTimestamp });
     const days = intervals[trial % intervals.length];
     const ordered = Object.values(rows)
       .flat()
