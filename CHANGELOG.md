@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (next minor)
+
+### Changed
+
+- Blast retired. The Blast and Blast Sepolia chain IDs remain for compatibility. Vault discovery, subgraphs and multicall addresses are disabled on both.
+- Removed unavailable public subgraph URLs. Where a published endpoint remains, graph reads require the corresponding gateway or Amplifi key. Contract-backed vault lookups remain available with a provider.
+
 ## 1.1.0
 
 ### Added

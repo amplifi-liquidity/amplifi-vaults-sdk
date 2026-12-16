@@ -223,7 +223,7 @@ async function readEventBundle<TRows = Record<string, VaultState[]>>(
     let page: IndexedEventPage | undefined;
     for (let i = 0; i < endpoints.length; i += 1) {
       const [endpoint, hosted] = endpoints[i];
-      if (endpoint) {
+      if (endpoint && endpoint !== 'none') {
         try {
           page = await readIndexedEventPage(endpoint, filters, hosted, signal, pin, transfers);
           break;
