@@ -263,6 +263,8 @@ const balanceFields = ['totalAmount0', 'totalAmount1', 'totalSupply', 'sqrtPrice
 const feeFields = [...balanceFields, 'feeAmount0', 'feeAmount1'] as const;
 const transferFields = [...balanceFields, 'totalAmount0BeforeEvent', 'totalAmount1BeforeEvent'] as const;
 
+export type TransferProjection = 'full' | 'post-state';
+
 function validateEventRows(
   rows: unknown,
   field: VaultEventField,
@@ -313,6 +315,7 @@ export async function readIndexedEventPage(
   hosted?: boolean,
   signal?: AbortSignal,
   expected?: EventPagePin | null,
+  transfers: TransferProjection = 'full',
 ): Promise<IndexedEventPage> {
   const variables: Record<string, unknown> = {};
   const declarations: string[] = [];
@@ -323,8 +326,9 @@ export async function readIndexedEventPage(
     variables.block = { hash: expected.hash };
     declarations.push('$block: Block_height!');
   }
+  const transferAmounts = transfers === 'post-state' ? balanceFields : transferFields;
   (Object.entries(filters) as [VaultEventField, EventPageFilter][]).forEach(([field, filter]) => {
-    const fields = field === 'vaultRebalances' || field === 'vaultCollectFees' ? feeFields : transferFields;
+    const fields = field === 'vaultRebalances' || field === 'vaultCollectFees' ? feeFields : transferAmounts;
     variables[field] = filter;
     fieldLists[field] = fields;
     declarations.push(`$${field}: ${eventTypes[field]}_filter!`);
