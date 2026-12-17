@@ -198,18 +198,18 @@ export async function getAllUserBalances(
   raw?: true,
 ) {
   const { chainId } = await getChainByProvider(jsonProvider);
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const { publishedUrl, url, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const effectivePublishedVersion = publishedVersion ?? version;
   const isVelodrome = isMfdEnabled(chainId, dex);
 
   const key = `${chainId}-${dex}-${accountAddress}-balances`;
   if (!Object.prototype.hasOwnProperty.call(promises, key)) {
-    const strUserBalancesQuery = getUserBalancesQuery(chainId, dex);
     try {
       if (publishedUrl) {
         const result = await sendUserBalancesQueryRequest(
           publishedUrl,
           accountAddress,
-          strUserBalancesQuery,
+          getUserBalancesQuery(chainId, dex, effectivePublishedVersion),
           isAmplifiHosted,
         );
         storeResult(key, result);
@@ -221,7 +221,11 @@ export async function getAllUserBalances(
         console.error('Request to published graph URL failed:', error);
       }
       try {
-        const result = await sendUserBalancesQueryRequest(url, accountAddress, strUserBalancesQuery);
+        const result = await sendUserBalancesQueryRequest(
+          url,
+          accountAddress,
+          getUserBalancesQuery(chainId, dex, version),
+        );
         storeResult(key, result);
       } catch (error2) {
         console.error('Request to public graph URL failed:', error2);
@@ -342,18 +346,18 @@ export async function getAllUserAmounts(
   raw?: true,
 ) {
   const { chainId } = await getChainByProvider(jsonProvider);
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const { publishedUrl, url, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const effectivePublishedVersion = publishedVersion ?? version;
   const isVelodrome = isMfdEnabled(chainId, dex);
 
   const key = `${chainId}-${dex}-${accountAddress}-all-user-amounts`;
   if (!Object.prototype.hasOwnProperty.call(promises, key)) {
-    const strUserBalancesQuery = getUserBalancesQuery(chainId, dex);
     try {
       if (publishedUrl) {
         const result = await sendUserBalancesQueryRequest(
           publishedUrl,
           accountAddress,
-          strUserBalancesQuery,
+          getUserBalancesQuery(chainId, dex, effectivePublishedVersion),
           isAmplifiHosted,
         );
         storeResult(key, result);
@@ -365,7 +369,11 @@ export async function getAllUserAmounts(
         console.error('Request to published graph URL failed:', error);
       }
       try {
-        const result = await sendUserBalancesQueryRequest(url, accountAddress, strUserBalancesQuery);
+        const result = await sendUserBalancesQueryRequest(
+          url,
+          accountAddress,
+          getUserBalancesQuery(chainId, dex, version),
+        );
         storeResult(key, result);
       } catch (error2) {
         console.error('Request to public graph URL failed:', error2);

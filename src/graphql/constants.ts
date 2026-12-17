@@ -9,6 +9,7 @@ type GraphQL = {
   publishedUrl: string;
   supportsCollectFees: boolean;
   version?: number; // version 2 uses token0/1 instead of tokenA/B, supports vault fee APRs
+  publishedVersion?: number; // overrides schema version for publishedUrl when primary and fallback differ
   supportsExtendedFeeAprs?: boolean;
   isAmplifiHosted?: boolean;
 };
@@ -437,6 +438,7 @@ export const graphUrls: Record<SupportedChainId, dexGraph> = {
       url: 'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/ichi-org/flare-v2-sparkdex/gn',
       publishedUrl: 'https://graph-api.amplifiliquidity.com/subgraphs/name/amplifi/flare-v2-sparkdex',
       supportsCollectFees: true,
+      publishedVersion: 2,
       isAmplifiHosted: true,
     },
     [SupportedDex.SparkDexV1]: {

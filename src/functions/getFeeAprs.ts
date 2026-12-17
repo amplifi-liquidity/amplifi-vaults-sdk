@@ -35,15 +35,22 @@ export async function getFeeAprs(
 
   const ttl = TTL_30M;
 
-  // Check if the subgraph is version 2
+  // Check if the subgraph supports version 2 (either on publishedUrl or fallback url)
   const dexConfig = graphUrls[chainId]?.[dex];
-  if (!dexConfig || dexConfig.version !== 2) {
+  if (!dexConfig) {
     console.error(`This function is not supported on chain ${chainId} and dex ${dex}:`);
     return null;
   }
 
   const extended = dexConfig.supportsExtendedFeeAprs === true;
-  const { publishedUrl, url, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const { publishedUrl, url, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const effectivePublishedVersion = publishedVersion ?? version;
+  const canUsePublished = Boolean(publishedUrl && effectivePublishedVersion === 2);
+  const canUseFallback = version === 2;
+  if (!canUsePublished && !canUseFallback) {
+    console.error(`This function is not supported on chain ${chainId} and dex ${dex}:`);
+    return null;
+  }
   const fields: FeeAprField[] = ['feeApr_1d', 'feeApr_3d', 'feeApr_7d', 'feeApr_30d'];
   if (extended) {
     fields.push('feeApr_60d', 'feeApr_90d');
@@ -75,7 +82,7 @@ export async function getFeeAprs(
   try {
     let feeAprData: FeeAprData | null = null;
 
-    if (publishedUrl) {
+    if (canUsePublished && publishedUrl) {
       try {
         feeAprData = await readFeeSnapshot(publishedUrl, isAmplifiHosted);
       } catch (error) {
@@ -85,7 +92,7 @@ export async function getFeeAprs(
     }
 
     if (signal) signal.throwIfAborted();
-    if (!feeAprData) {
+    if (!feeAprData && canUseFallback && url && url !== 'none') {
       feeAprData = await readFeeSnapshot(url);
     }
 
