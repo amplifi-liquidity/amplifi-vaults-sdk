@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+### Fixed
+
+- Flare SparkDex: the hosted primary subgraph (`amplifi/flare-v2-sparkdex`) is queried with the v2 schema (`token0`/`token1`), while the Goldsky fallback stays on v1 (`tokenA`/`tokenB`). Before, every vault read sent the v1 query to the primary, which failed with `Type IchiVault has no field tokenA`, and always fell back. A new optional `publishedVersion` in the graph config sets the published endpoint's schema when it differs from the fallback's.
+
 ## 1.1.1
 
 ### Fixed
