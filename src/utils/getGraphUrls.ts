@@ -6,11 +6,18 @@ export function getGraphUrls(
   chainId: SupportedChainId,
   dex: SupportedDex,
   isGraphRequired?: boolean,
-): { url: string; publishedUrl: string | undefined; version: number; isAmplifiHosted: boolean } {
+): {
+  url: string;
+  publishedUrl: string | undefined;
+  version: number;
+  publishedVersion: number;
+  isAmplifiHosted: boolean;
+} {
   const dexConfig = graphUrls[chainId]![dex];
   const url = dexConfig?.url;
   const isAmplifiHosted = dexConfig?.isAmplifiHosted === true;
   const version = dexConfig?.version ?? 1;
+  const publishedVersion = dexConfig?.publishedVersion ?? version;
 
   let publishedUrl: string | undefined;
   if (isAmplifiHosted) {
@@ -23,5 +30,5 @@ export function getGraphUrls(
 
   if (!url) throw new Error(`Unsupported DEX ${dex} on chain ${chainId}`);
   if (url === 'none' && isGraphRequired) throw new Error(`Function not available for DEX ${dex} on chain ${chainId}`);
-  return { url, publishedUrl, version, isAmplifiHosted };
+  return { url, publishedUrl, version, publishedVersion, isAmplifiHosted };
 }

@@ -111,9 +111,9 @@ export const vaultQueryVelodrome = gql`
  * @param dex - The decentralized exchange
  * @returns The appropriate GraphQL query string
  */
-export function getVaultQuery(chainId: SupportedChainId, dex: SupportedDex) {
+export function getVaultQuery(chainId: SupportedChainId, dex: SupportedDex, versionOverride?: number) {
   const includeHoldersCount = !noHoldersCount(dex, chainId);
-  const { version } = getGraphUrls(chainId, dex);
+  const version = versionOverride ?? getGraphUrls(chainId, dex).version;
 
   // Check for MFD-enabled dexes (rewards with farmingContract)
   if (isMfdEnabled(chainId, dex)) {
@@ -408,8 +408,8 @@ export const allEventsNoCollectFeesQuery = (lastTimestamps: {
   }
 `;
 
-export function getUserBalancesQuery(chainId: SupportedChainId, dex: SupportedDex) {
-  const { version } = getGraphUrls(chainId, dex);
+export function getUserBalancesQuery(chainId: SupportedChainId, dex: SupportedDex, versionOverride?: number) {
+  const version = versionOverride ?? getGraphUrls(chainId, dex).version;
 
   const isVelodrome = isMfdEnabled(chainId, dex);
 
