@@ -13,6 +13,7 @@ export type FactoryConfig = {
   publishedUrl: string;
   supportsCollectFees: boolean;
   version?: number;
+  publishedVersion?: number;
   isAlgebra: boolean;
   ammVersion?: string;
 };
@@ -48,6 +49,7 @@ export function getConfigByFactory(chainId: SupportedChainId, factoryAddress: st
         publishedUrl: graph?.publishedUrl ?? '',
         supportsCollectFees: graph?.supportsCollectFees ?? false,
         version: graph?.version,
+        publishedVersion: graph?.publishedVersion,
         isAlgebra: config.isAlgebra,
         ammVersion: config.ammVersion,
       };
@@ -84,6 +86,7 @@ export function getAllFactoryConfigs(chainId: SupportedChainId): Map<string, Fac
       publishedUrl: graph?.publishedUrl ?? '',
       supportsCollectFees: graph?.supportsCollectFees ?? false,
       version: graph?.version,
+      publishedVersion: graph?.publishedVersion,
       isAlgebra: config.isAlgebra,
       ammVersion: config.ammVersion,
     });

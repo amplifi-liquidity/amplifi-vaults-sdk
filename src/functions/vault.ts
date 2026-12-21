@@ -150,8 +150,9 @@ export async function getIchiVaultInfo(
     return cachedData as IchiVault;
   }
 
-  const { url, publishedUrl, isAmplifiHosted } = getGraphUrls(chainId, dex, !jsonProvider);
-  const thisQuery = getVaultQuery(chainId, dex);
+  const { url, publishedUrl, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, !jsonProvider);
+  const effectivePublishedVersion = publishedVersion ?? version;
+  const fallbackQuery = getVaultQuery(chainId, dex, version);
 
   if (url === 'none' && !publishedUrl && jsonProvider) {
     const result = await getVaultInfoFromContract(vaultAddress, jsonProvider, signal);
@@ -161,7 +162,8 @@ export async function getIchiVaultInfo(
   }
   try {
     if (publishedUrl) {
-      const result = await sendVaultQueryRequest(publishedUrl, vaultAddress, thisQuery, isAmplifiHosted, signal);
+      const publishedQuery = getVaultQuery(chainId, dex, effectivePublishedVersion);
+      const result = await sendVaultQueryRequest(publishedUrl, vaultAddress, publishedQuery, isAmplifiHosted, signal);
       if (signal) signal.throwIfAborted();
       const normalizedResult = normalizeVaultData(result);
       cache.set(key, normalizedResult, ttl);
@@ -174,7 +176,7 @@ export async function getIchiVaultInfo(
       console.error('Request to published graph URL failed:', error);
     }
     try {
-      const result = await sendVaultQueryRequest(url, vaultAddress, thisQuery, undefined, signal);
+      const result = await sendVaultQueryRequest(url, vaultAddress, fallbackQuery, undefined, signal);
       if (signal) signal.throwIfAborted();
       const normalizedResult = normalizeVaultData(result);
       cache.set(key, normalizedResult, ttl);
@@ -207,9 +209,8 @@ async function getVaultsByTokensAB(
   }
 
   const ttl = TTL_1H;
-  const { url, publishedUrl, version, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
-
-  const strVaultByTokensQuery = vaultByTokensQuery(version);
+  const { url, publishedUrl, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const effectivePublishedVersion = publishedVersion ?? version;
 
   try {
     if (publishedUrl) {
@@ -217,7 +218,7 @@ async function getVaultsByTokensAB(
         publishedUrl,
         tokenA,
         tokenB,
-        strVaultByTokensQuery,
+        vaultByTokensQuery(effectivePublishedVersion),
         isAmplifiHosted,
       );
       const normalizedResult = result.map(normalizeVaultData);
@@ -231,7 +232,7 @@ async function getVaultsByTokensAB(
       console.error('Request to published graph URL failed:', error);
     }
     try {
-      const result = await sendVaultsByTokensRequest(url, tokenA, tokenB, strVaultByTokensQuery);
+      const result = await sendVaultsByTokensRequest(url, tokenA, tokenB, vaultByTokensQuery(version));
       const normalizedResult = result.map(normalizeVaultData);
       cache.set(key, normalizedResult, ttl);
       return normalizedResult;

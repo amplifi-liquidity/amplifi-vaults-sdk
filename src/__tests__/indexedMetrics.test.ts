@@ -10,7 +10,13 @@ import { getFeeAprs } from '../functions/getFeeAprs';
 import * as priceFromPool from '../functions/priceFromPool';
 import * as vaultModule from '../functions/vault';
 import { getVaultMetrics } from '../functions/vaultMetrics';
-import { _getDeposits, _getFeesCollectedEvents, _getRebalances, _getWithdraws } from '../functions/_vaultEvents';
+import {
+  _getDeposits,
+  _getFeesCollectedEvents,
+  _getRebalances,
+  _getWithdraws,
+  readMetricEvents,
+} from '../functions/_vaultEvents';
 import {
   graphqlRequest,
   oldestSourceTimestamp,
@@ -205,16 +211,15 @@ test('all events sharing the page-boundary timestamp survive one pinned continua
   expect(transport).toHaveBeenCalledTimes(2);
 });
 
-test('all four event streams page with id cursors against a strict GraphQL schema and pin advancing heads', async () => {
-  const collections = [
-    { entity: 'VaultRebalance', field: 'vaultRebalances', read: _getRebalances },
-    { entity: 'VaultCollectFee', field: 'vaultCollectFees', read: _getFeesCollectedEvents },
-    { entity: 'VaultDeposit', field: 'vaultDeposits', read: _getDeposits },
-    { entity: 'VaultWithdraw', field: 'vaultWithdraws', read: _getWithdraws },
-  ] as const;
+const collections = [
+  { entity: 'VaultRebalance', field: 'vaultRebalances', read: _getRebalances },
+  { entity: 'VaultCollectFee', field: 'vaultCollectFees', read: _getFeesCollectedEvents },
+  { entity: 'VaultDeposit', field: 'vaultDeposits', read: _getDeposits },
+  { entity: 'VaultWithdraw', field: 'vaultWithdraws', read: _getWithdraws },
+] as const;
 
-  const buildEventSchema = (legacyNoTimestamp: boolean) =>
-    buildSchema(`
+function buildEventSchema(legacyNoTimestamp: boolean) {
+  return buildSchema(`
       scalar BigInt
       scalar Bytes
       input Block_height { hash: Bytes }
@@ -240,7 +245,77 @@ test('all four event streams page with id cursors against a strict GraphQL schem
           .join('\n')}
       }
     `);
+}
 
+test('metrics use post-transfer balances while full event readers still require unsigned pre-event amounts', async () => {
+  mockMetricsDependencies();
+  jest.spyOn(Date, 'now').mockReturnValue(timestamp * 1000);
+  const schema = buildEventSchema(false);
+  const deposit = { ...row(1, timestamp - 86400), totalAmount0BeforeEvent: '-1' };
+  const withdrawal = {
+    ...row(2, timestamp - 3600),
+    totalAmount0: '0',
+    totalAmount1: '1',
+    totalAmount1BeforeEvent: '-2',
+  };
+  const rootValue = { ...page([]), vaultCollectFees: [], vaultDeposits: [deposit], vaultWithdraws: [withdrawal] };
+  transport.mockImplementation(async ({ document, variables }) => {
+    const result = await graphql({ schema, source: document, variableValues: variables, rootValue });
+    expect(result.errors).toBeUndefined();
+    return result.data;
+  });
+
+  const metrics = () => getVaultMetrics(address, provider, SupportedDex.Velodrome, [1]);
+  const fullEvents = () => readMetricEvents(address, SupportedChainId.ink, SupportedDex.Velodrome);
+  // The deposit sets the historical LP price to 1. The withdrawal sets DTR to 0% before today's 50%.
+  const expected = [
+    { sourceTimestamp: timestamp, timeInterval: 1, lpPriceChange: 100, lpApr: 36500, avgDtr: 25, feeApr: 0 },
+  ];
+  expect(await metrics()).toEqual(expected);
+  expect(transport.mock.calls[0][0].document).not.toContain('BeforeEvent');
+  await expect(fullEvents()).rejects.toThrow('Could not get events');
+  await expect(_getDeposits(address, SupportedChainId.ink, SupportedDex.Velodrome)).rejects.toThrow(
+    'Could not get deposits',
+  );
+  await expect(_getWithdraws(address, SupportedChainId.ink, SupportedDex.Velodrome)).rejects.toThrow(
+    'Could not get withdraws',
+  );
+
+  deposit.totalAmount0BeforeEvent = '3';
+  withdrawal.totalAmount1BeforeEvent = '4';
+  const { rows } = await fullEvents();
+  expect(rows.vaultDeposits[0].totalAmount0BeforeEvent).toBe('3');
+  expect(rows.vaultWithdraws[0].totalAmount1BeforeEvent).toBe('4');
+  cache.flushAll();
+  await fullEvents();
+  transport.mockClear();
+  expect(await metrics()).toEqual(expected);
+  expect(transport).toHaveBeenCalledTimes(1);
+  expect(transport.mock.calls[0][0].document).not.toContain('BeforeEvent');
+});
+
+test.each([
+  ['vaultDeposits', 'totalAmount0', '-1'],
+  ['vaultWithdraws', 'totalAmount1', '-1'],
+  ['vaultDeposits', 'totalSupply', 'bad'],
+  ['vaultWithdraws', 'sqrtPrice', null],
+  ['vaultDeposits', 'vault', 'wrong'],
+  ['vaultWithdraws', 'createdAtTimestamp', String(timestamp + 1)],
+  ['vaultRebalances', 'feeAmount0', '-1'],
+  ['vaultCollectFees', 'feeAmount1', undefined],
+] as const)('metrics reject malformed %s.%s before caching', async (field, name, value) => {
+  mockMetricsDependencies();
+  const valid = { ...page([]), vaultCollectFees: [], vaultDeposits: [], vaultWithdraws: [] };
+  transport.mockResolvedValue({ ...valid, [field]: [{ ...row(1), [name]: value }] });
+  const metrics = () => getVaultMetrics(address, provider, SupportedDex.Velodrome, [1]);
+  await expect(metrics()).rejects.toThrow('Could not get events');
+  expect(transport).toHaveBeenCalledTimes(2);
+  transport.mockResolvedValue(valid);
+  expect((await metrics())[0]?.sourceTimestamp).toBe(timestamp);
+  expect(transport).toHaveBeenCalledTimes(3);
+});
+
+test('all four event streams page with id cursors against a strict GraphQL schema and pin advancing heads', async () => {
   const nowMs = timestamp * 1000;
   jest.spyOn(Date, 'now').mockReturnValue(nowMs);
   const threshold = timestamp - 86400;
@@ -437,8 +512,13 @@ test('getVaultMetrics bundles event collections, dates every interval, and isola
     if (pages === 0) {
       expect(fields.slice().sort()).toEqual(['vaultCollectFees', 'vaultDeposits', 'vaultRebalances', 'vaultWithdraws']);
       result.vaultRebalances = Array.from({ length: 1000 }, (_, i) => row(i + 1, timestamp - 2000 + i));
+      result.vaultDeposits = Array.from({ length: 1000 }, (_, i) => row(i + 2, timestamp - 2 * 86400));
     } else if (pages === 1 && url === 'fixture:primary') {
       throw new Error('primary unavailable');
+    } else {
+      result.vaultDeposits = [
+        { ...row(1002, timestamp - 86400), totalAmount0: '1', totalAmount0BeforeEvent: undefined },
+      ];
     }
     pages += 1;
     return {
@@ -451,6 +531,13 @@ test('getVaultMetrics bundles event collections, dates every interval, and isola
   });
 
   const metrics = await getVaultMetrics(address, provider, SupportedDex.Velodrome, [1, 3, 7, 30]);
+  expect(metrics[0]?.lpPriceChange).toBe(100);
+  expect(transport).toHaveBeenCalledTimes(3);
+  transport.mock.calls.slice(1).forEach(([{ document, variables }]) => {
+    expect(document).not.toContain('BeforeEvent');
+    expect(variables.vaultDeposits.id_gt).toBe('001001');
+    expect(variables.block).toEqual({ hash });
+  });
   expect(metrics.map((m) => m?.sourceTimestamp)).toEqual([eventTime - 5, eventTime - 5, eventTime - 5, eventTime - 5]);
   const fees = await getFeeAprs(address, provider, SupportedDex.Velodrome);
   expect(fees).toMatchObject({ ...feeData, sourceTimestamp: feeTime });

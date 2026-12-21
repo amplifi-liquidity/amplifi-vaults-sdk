@@ -9,12 +9,12 @@ import { daysToMilliseconds } from '../utils/timestamps';
 import getPrice from '../utils/getPrice';
 import { getIchiVaultContract } from '../contracts';
 import formatBigInt from '../utils/formatBigInt';
-import { getAverageDtr, getDtrAtFeeCollectionEvent, getDtrAtTransactionEvent } from './calculateDtr';
+import { getAverageDtr, getDtrAtFeeCollectionEvent } from './calculateDtr';
 import { getTotalFeesAmountInBaseTokens } from './calculateFees';
 import getLpPriceFromState from '../utils/getLpPriceFromState';
-import { readMetricEvents } from './_vaultEvents';
+import readMetricStates from './_vaultEvents';
 
-// readMetricEvents validates timestamps and sorts each collection oldest first before caching.
+// readMetricStates validates timestamps and sorts each collection oldest first before caching.
 // Find the first matching timestamp for a monotone predicate, or rows.length if none match.
 function firstIndex(rows: readonly VaultState[], matches: (timeMs: number) => boolean): number {
   let low = 0;
@@ -126,7 +126,7 @@ export async function getVaultMetrics(
     throw e;
   }
 
-  const { rows, sourceTimestamp } = await readMetricEvents(vaultAddress, chainId, dex, signal);
+  const { rows, sourceTimestamp } = await readMetricStates(vaultAddress, chainId, dex, signal);
   const {
     vaultRebalances: rebalances,
     vaultCollectFees: collectedFees = [],
@@ -138,18 +138,12 @@ export async function getVaultMetrics(
   // Use one time for every cutoff and the LP age, even if calculation spans a clock tick.
   const now = Date.now();
   const oldest = now - daysToMilliseconds(maxTimeInterval);
-  const arrRebalances = eventsAfter(rebalances, oldest).map((e) =>
-    getDtrAtFeeCollectionEvent(e, isInv, decimals0, decimals1),
-  );
-  const arrOtherFees = eventsAfter(collectedFees, oldest).map((e) =>
-    getDtrAtFeeCollectionEvent(e, isInv, decimals0, decimals1),
-  );
-  const arrDeposits = eventsAfter(deposits, oldest).map((e) =>
-    getDtrAtTransactionEvent(e, isInv, decimals0, decimals1),
-  );
-  const arrWithdraws = eventsAfter(withdraws, oldest).map((e) =>
-    getDtrAtTransactionEvent(e, isInv, decimals0, decimals1),
-  );
+  // All four streams use the same post-event balances and price for DTR.
+  const dtrAtState = (state: VaultState) => getDtrAtFeeCollectionEvent(state, isInv, decimals0, decimals1);
+  const arrRebalances = eventsAfter(rebalances, oldest).map(dtrAtState);
+  const arrOtherFees = eventsAfter(collectedFees, oldest).map(dtrAtState);
+  const arrDeposits = eventsAfter(deposits, oldest).map(dtrAtState);
+  const arrWithdraws = eventsAfter(withdraws, oldest).map(dtrAtState);
   const currentDtr = {
     atTimestamp: Math.floor(now / 1000).toString(),
     percent: currentDtrPercent,

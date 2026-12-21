@@ -7,6 +7,18 @@
 - Blast retired. The Blast and Blast Sepolia chain IDs remain for compatibility. Vault discovery, subgraphs and multicall addresses are disabled on both.
 - Removed unavailable public subgraph URLs. Where a published endpoint remains, graph reads require the corresponding gateway or Amplifi key. Contract-backed vault lookups remain available with a provider.
 
+## 1.1.2
+
+### Fixed
+
+- Flare SparkDex: the hosted primary subgraph (`amplifi/flare-v2-sparkdex`) is queried with the v2 schema (`token0`/`token1`), while the Goldsky fallback stays on v1 (`tokenA`/`tokenB`). Before, every vault read sent the v1 query to the primary, which failed with `Type IchiVault has no field tokenA`, and always fell back. A new optional `publishedVersion` in the graph config sets the published endpoint's schema when it differs from the fallback's.
+
+## 1.1.1
+
+### Fixed
+
+- `getVaultMetrics` reads only post-event balances for deposits and withdrawals. 1.1.0's strict row checks rejected the negative `totalAmount{0,1}BeforeEvent` values some HyperEVM Nest vaults return, so those vaults got no metrics. Metric values don't change. `_getDeposits`, `_getWithdraws` and `readMetricEvents` still validate every field.
+
 ## 1.1.0
 
 ### Added
