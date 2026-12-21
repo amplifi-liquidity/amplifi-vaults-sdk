@@ -57,6 +57,8 @@ export async function graphqlRequest<TResult, TVariables extends Record<string, 
   signal?: AbortSignal,
 ): Promise<TResult> {
   if (signal) signal.throwIfAborted();
+  // Published-only deployments have no public route to retry after a failed request.
+  if (url === 'none') throw new Error('No subgraph endpoint configured');
   const headers = isAmplifiHosted ? getAmplifiHeaders() : undefined;
   try {
     const timeout = AbortSignal.timeout(

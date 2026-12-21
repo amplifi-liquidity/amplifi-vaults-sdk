@@ -43,7 +43,7 @@ export async function getFeeAprs(
   }
 
   const extended = dexConfig.supportsExtendedFeeAprs === true;
-  const { publishedUrl, url, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
+  const { publishedUrl, url, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex);
   const effectivePublishedVersion = publishedVersion ?? version;
   const canUsePublished = Boolean(publishedUrl && effectivePublishedVersion === 2);
   const canUseFallback = version === 2;

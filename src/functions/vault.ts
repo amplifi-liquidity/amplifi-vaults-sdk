@@ -5,6 +5,7 @@ import { VaultQueryData, VaultsByPoolQueryData, VaultsByTokensQueryData } from '
 import { getIchiVaultContract } from '../contracts';
 import { allRewardVaults, getVaultQuery, vaultByPoolQuery, vaultByTokensQuery } from '../graphql/queries';
 import { getGraphUrls } from '../utils/getGraphUrls';
+import { addressConfig } from '../utils/config/addresses';
 import cache, { TTL_1H, TTL_6H } from '../utils/cache';
 import { graphqlRequest } from '../graphql/functions';
 import readAllRewardVaultPages from '../graphql/rewardVaults';
@@ -18,7 +19,7 @@ export async function getChainId(jsonProvider: JsonRpcProvider): Promise<Support
   const network = await jsonProvider.getNetwork();
   const chainId = Number(network.chainId) as SupportedChainId;
 
-  if (!Object.values(SupportedChainId).includes(chainId)) {
+  if (!Object.keys(addressConfig[chainId] ?? {}).length) {
     throw new Error(`Unsupported chainId: ${chainId ?? 'undefined'}`);
   }
 
@@ -149,11 +150,11 @@ export async function getIchiVaultInfo(
     return cachedData as IchiVault;
   }
 
-  const { url, publishedUrl, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex);
+  const { url, publishedUrl, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, !jsonProvider);
   const effectivePublishedVersion = publishedVersion ?? version;
   const fallbackQuery = getVaultQuery(chainId, dex, version);
 
-  if (url === 'none' && jsonProvider) {
+  if (url === 'none' && !publishedUrl && jsonProvider) {
     const result = await getVaultInfoFromContract(vaultAddress, jsonProvider, signal);
     if (signal) signal.throwIfAborted();
     cache.set(key, result, ttl);

@@ -67,6 +67,7 @@ describe('Flare SparkDex primary v2 and Goldsky v1 fallback routing', () => {
   });
 
   it('keeps genuine v1 hosted deployments at version=1 and publishedVersion=1', () => {
+    process.env.AMPLIFI_SUBGRAPH_API_KEY = 'amplifi-key';
     expect(getGraphUrls(SupportedChainId.ink, SupportedDex.Reservoir, true)).toMatchObject({
       version: 1,
       publishedVersion: 1,
