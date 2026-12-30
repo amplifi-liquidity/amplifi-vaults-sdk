@@ -41,6 +41,7 @@ export async function getFeeAprs(
     console.error(`This function is not supported on chain ${chainId} and dex ${dex}:`);
     return null;
   }
+  if (dexConfig.url === 'none') return null;
 
   const extended = dexConfig.supportsExtendedFeeAprs === true;
   const { publishedUrl, url, version, publishedVersion, isAmplifiHosted } = getGraphUrls(chainId, dex, true);
