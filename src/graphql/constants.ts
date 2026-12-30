@@ -513,12 +513,10 @@ export const graphUrls: Record<SupportedChainId, dexGraph> = {
       version: 2,
     },
     [SupportedDex.BonzoV2]: {
-      url: 'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/g2/hedera-v2-bonzo-1.2/gn',
-      publishedUrl:
-        'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/g2/hedera-v2-bonzo-1.2/gn',
-      supportsCollectFees: true,
+      url: 'none',
+      publishedUrl: 'none',
+      supportsCollectFees: false,
       version: 2,
-      supportsExtendedFeeAprs: true,
     },
     [SupportedDex.AuxV2]: {
       url: 'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/g2/hedera-v2-aux-1.2/gn',
@@ -705,10 +703,9 @@ export const graphUrls: Record<SupportedChainId, dexGraph> = {
   },
   [SupportedChainId.monad]: {
     [SupportedDex.Atlantis]: {
-      url: 'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/g2/monad-v2-atlantis/gn',
-      publishedUrl:
-        'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/g2/monad-v2-atlantis/gn',
-      supportsCollectFees: true,
+      url: 'none',
+      publishedUrl: 'none',
+      supportsCollectFees: false,
       version: 2,
     },
   },
@@ -763,10 +760,9 @@ export const graphUrls: Record<SupportedChainId, dexGraph> = {
   },
   [SupportedChainId.robinhood]: {
     [SupportedDex.KittyPunch]: {
-      url: 'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/g2/robinhood-v2-kittypunch/gn',
-      publishedUrl:
-        'https://api.goldsky.com/api/public/project_clynrq1h8gam301xx6vgngo9p/subgraphs/g2/robinhood-v2-kittypunch/gn',
-      supportsCollectFees: true,
+      url: 'none',
+      publishedUrl: 'none',
+      supportsCollectFees: false,
       version: 2,
     },
   },

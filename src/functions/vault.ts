@@ -153,7 +153,8 @@ export async function getIchiVaultInfo(
   const effectivePublishedVersion = publishedVersion ?? version;
   const fallbackQuery = getVaultQuery(chainId, dex, version);
 
-  if (url === 'none' && jsonProvider) {
+  if (url === 'none') {
+    if (!jsonProvider) throw new Error(`Could not get vault info for ${vaultAddress}: an RPC provider is required`);
     const result = await getVaultInfoFromContract(vaultAddress, jsonProvider, signal);
     if (signal) signal.throwIfAborted();
     cache.set(key, result, ttl);

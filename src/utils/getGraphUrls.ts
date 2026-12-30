@@ -19,6 +19,12 @@ export function getGraphUrls(
   const version = dexConfig?.version ?? 1;
   const publishedVersion = dexConfig?.publishedVersion ?? version;
 
+  if (!url) throw new Error(`Unsupported DEX ${dex} on chain ${chainId}`);
+  if (url === 'none') {
+    if (isGraphRequired) throw new Error(`Function not available for DEX ${dex} on chain ${chainId}`);
+    return { url, publishedUrl: undefined, version, publishedVersion, isAmplifiHosted };
+  }
+
   let publishedUrl: string | undefined;
   if (isAmplifiHosted) {
     const amplifiApiKey = process.env.AMPLIFI_SUBGRAPH_API_KEY;
@@ -28,7 +34,5 @@ export function getGraphUrls(
     publishedUrl = apikey && dexConfig?.publishedUrl.replace('[api-key]', apikey);
   }
 
-  if (!url) throw new Error(`Unsupported DEX ${dex} on chain ${chainId}`);
-  if (url === 'none' && isGraphRequired) throw new Error(`Function not available for DEX ${dex} on chain ${chainId}`);
   return { url, publishedUrl, version, publishedVersion, isAmplifiHosted };
 }
