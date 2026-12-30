@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.3
+
+### Changed
+
+- Retire the Hedera Bonzo V2, Monad Atlantis, and Robinhood KittyPunch subgraphs. The factory registrations and RPC vault reads remain available. Subgraph-only reads report that the route is unavailable, and indexed fee APR returns `null`.
+
 ## 1.1.2
 
 ### Fixed
